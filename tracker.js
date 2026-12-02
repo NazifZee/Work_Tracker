@@ -250,8 +250,10 @@ function drawAdminGroups(displayed, period, date) {
 function drawExtras() {
   const holder = $("#extra-list");
   holder.replaceChildren();
-  const entries = state.extras || [];
-  if (!entries.length) return holder.append(element("p","No extra work added yet.","empty"));
+  const period = $("#task-period").value;
+  const date = period === "today" ? state.today : $("#task-date").value;
+  const entries = (state.extras || []).filter(entry => period === "all" || entry.date === date);
+  if (!entries.length) return holder.append(element("p","No extra work for this date.","empty"));
   holder.append(element("h3","Your extra work ("+entries.length+")"),extraItems(entries.slice(0,100)));
 }
 function reportExtras() {
@@ -843,10 +845,12 @@ $("#password-button").addEventListener("click",()=>$("#password-dialog").showMod
 $("#task-period").addEventListener("change",()=>{
   $("#task-date-label").hidden = $("#task-period").value !== "date";
   drawTasks();
+  if (state?.user.role !== "admin") drawExtras();
 });
 $("#task-date").addEventListener("change",()=>{
   if (!$("#task-date").checkValidity()) $("#task-date").value = state.today;
   drawTasks();
+  if (state?.user.role !== "admin") drawExtras();
 });
 for (const selector of ["#project-filter","#subtask-filter","#employee-filter"]) {
   $(selector).addEventListener("input",()=>{if (selector==="#project-filter") syncSubtaskFilter();drawTasks();drawReports();});
