@@ -51,6 +51,8 @@ function show(view) {
     else button.removeAttribute("aria-current");
   }
 }
+const openSubtasks = new Set();
+const reportClosed = new Set();
 function element(tag, value, className) {
   const node = document.createElement(tag);
   if (value !== undefined) node.textContent = value;
@@ -139,11 +141,17 @@ function taskRows(tasks, hideName = false, editable = false, report = false) {
       const group = element("div",undefined,"stack project-with-subtasks");
       group.append(row[1] instanceof Node ? row[1] : element("span",row[1]));
       const details = element("details");
-      details.open = state.user.role === "admin";
-      details.append(element("summary","Subtasks ("+steps.length+")"));
+      const openKey = (report ? "r" : "t") + task.id;
+      details.open = openSubtasks.has(openKey);
+      details.addEventListener("toggle",()=>{ if (details.open) openSubtasks.add(openKey); else openSubtasks.delete(openKey); });
+      const finished = steps.filter(step=>step.status === "Done").length;
+      details.append(element("summary","Subtasks · "+finished+"/"+steps.length+" done"));
       const subtaskTable = element("div",undefined,"subtask-table");
-      table(subtaskTable,["Subtask","Status","Last update","Pending work","Current work","Finished work","Earlier delayed notes"],steps.map(step=>[
-        step.name,tag(step.status),step.updated || "No update yet",...subtaskNoteCells(step),
+      const noteHeaders = ["Pending work","Current work","Finished work","Earlier delayed notes"];
+      const noteRows = steps.map(subtaskNoteCells);
+      const keep = noteHeaders.map((_,index)=>noteRows.some(cells=>cells[index] && cells[index] !== "—"));
+      table(subtaskTable,["Subtask","Status","Last update",...noteHeaders.filter((_,index)=>keep[index])],steps.map((step,rowIndex)=>[
+        step.name,tag(step.status),step.updated || "No update yet",...noteRows[rowIndex].filter((_,index)=>keep[index]),
       ]),"No subtasks.");
       details.append(subtaskTable);
       group.append(details);
@@ -519,6 +527,53 @@ function reportTasks() {
     ([task.assigned,task.due,task.started,task.completed,task.updated].some(value=>value?.startsWith(date)) ||
       state.progress.some(step=>step.task_id===task.id && step.updated?.startsWith(date))));
 }
+function reportUserCard(id, tasks, extras) {
+  const card = element("details",undefined,"user-card");
+  card.style.setProperty("--user",userColor(id));
+  card.open = !reportClosed.has(id);
+  card.addEventListener("toggle",()=>{ if (card.open) reportClosed.delete(id); else reportClosed.add(id); });
+  const name = personName(id);
+  const title = element("span",undefined,"user-name");
+  title.append(name,element("small",id.split("~")[0]));
+  const chips = element("span",undefined,"chips");
+  for (const label of ["Pending","In progress","Done","Delayed"]) {
+    const count = tasks.filter(task=>status(task)===label).length;
+    if (count) chips.append(element("span",label+" "+count,"chip "+label.toLowerCase().replace(" ","-")));
+  }
+  if (extras.length) chips.append(element("span","Extra work "+extras.length,"chip extra"));
+  const initials = name.replace(/\(.*\)/,"").trim().split(/\s+/).map(part=>part[0]).join("").slice(0,2).toUpperCase();
+  const summary = element("summary");
+  summary.append(element("span",initials,"avatar"),title,chips);
+  const body = element("div",undefined,"user-body");
+  if (tasks.length) {
+    const rows = taskRows(tasks,true,false,true).map(row=>{ row.splice(1,1); return row; });
+    const holder = element("div");
+    table(holder,["Project","Assigned","Due date","Status","Started","Completed","Last update","Notes"],rows,"");
+    body.append(holder);
+  }
+  if (extras.length) {
+    const details = element("details");
+    details.open = true;
+    details.append(element("summary","Extra work ("+extras.length+")"),extraItems(extras));
+    body.append(details);
+  }
+  card.append(summary,body);
+  return card;
+}
+function drawAdminReport(tasks, extras) {
+  const holder = $("#report-list");
+  const groups = new Map();
+  const group = id => { if (!groups.has(id)) groups.set(id,{id,tasks:[],extras:[]}); return groups.get(id); };
+  for (const task of tasks) group(task.user_id).tasks.push(task);
+  for (const entry of extras) group(entry.user_id).extras.push(entry);
+  const ordered = [...groups.values()].sort((a,b)=>personName(a.id).localeCompare(personName(b.id)));
+  if (!ordered.length) return holder.replaceChildren(element("p","No tasks match these report filters.","empty"));
+  const cards = ordered.map(entry=>reportUserCard(entry.id,entry.tasks,entry.extras));
+  const bar = element("div",undefined,"toolbar group-bar");
+  bar.append(element("span",ordered.length+" employee"+(ordered.length===1?"":"s")),
+    button("Expand all",()=>cards.forEach(card=>{ card.open = true; })),button("Collapse all",()=>cards.forEach(card=>{ card.open = false; })));
+  holder.replaceChildren(bar,...cards);
+}
 function drawReports() {
   const date = $("#report-date").value;
   const admin = state.user.role === "admin";
@@ -526,9 +581,13 @@ function drawReports() {
   const scope = [date,$("#report-project").value,admin && employee.value ? employee.selectedOptions[0].text : ""];
   $("#report-range").textContent = date ? scope.filter(Boolean).join(" · ") : "Choose a reporting date.";
   const extras = reportExtras();
-  table($("#report-list"),admin ? taskHeaders.slice(1) : taskHeaders,taskRows(reportTasks(),admin,false,true),extras.length ? "No project tasks in this period." : "No tasks match these report filters.");
   const box = $("#report-extras");
   box.replaceChildren();
+  if (admin) {
+    drawAdminReport(reportTasks(),extras);
+    return;
+  }
+  table($("#report-list"),taskHeaders,taskRows(reportTasks(),false,false,true),extras.length ? "No project tasks in this period." : "No tasks match these report filters.");
   if (extras.length) {
     const holder = element("div");
     table(holder,admin ? ["Employee","Date","Extra work"] : ["Date","Extra work"],extras.map(entry=>admin ? [personName(entry.user_id),entry.date,entry.note] : [entry.date,entry.note]),"");
@@ -579,7 +638,9 @@ function manageSubtasks(project) {
     list.append(line);
   }
   group.append(collapsibleList(list,steps.length,"Subtasks"));
-  group.append(button("Add subtask",()=>edit()));
+  const addButton = button("+ Add subtask",()=>edit());
+  addButton.classList.add("add-subtask");
+  group.append(addButton);
   return group;
 }
 function renderCommonSubtasks() {
@@ -643,8 +704,16 @@ async function refresh() {
   drawReports();
   if (!admin) drawExtras();
   renderCommonSubtasks();
-  table($("#project-list"),["Project","Subtasks","Manage"],state.projects.map(project=>[
-    project.name,manageSubtasks(project.name),button("Delete",async()=>{
+  const projectList = $("#project-list");
+  projectList.replaceChildren();
+  if (!state.projects.length) projectList.append(element("p","No projects yet.","empty"));
+  for (const project of state.projects) {
+    const card = element("div",undefined,"project-card");
+    const count = state.subtasks.filter(step=>step.project===project.name).length;
+    const title = element("div",undefined,"project-title");
+    title.append(element("strong",project.name),element("small",count+" subtask"+(count===1?"":"s")));
+    const head = element("div",undefined,"project-head");
+    head.append(title,button("Delete project",async()=>{
       if (!window.confirm("Delete "+project.name+"? Existing assignments will stay in the tracker.")) return;
       try {
         await api("project/delete",{name:project.name});
@@ -653,8 +722,11 @@ async function refresh() {
       } catch(error) {
         $("#notice").textContent = error.message;
       }
-    }),
-  ]),"No projects yet.");
+    }));
+    head.lastChild.classList.add("danger");
+    card.append(head,manageSubtasks(project.name));
+    projectList.append(card);
+  }
   table($("#member-list"),["Employee","User ID","Access","Manage"],state.users.map(user=>{
     const actions = element("div",undefined,"member-actions");
     actions.append(button("Edit assignments",()=>openAssignments(user)),button(user.active?"Disable":"Enable",async()=>{
@@ -1114,3 +1186,5 @@ setInterval(()=>{
 if (localStorage.getItem(TOKEN_KEY) || !window.TRACKER_CONFIG?.scriptUrl || window.TRACKER_CONFIG.scriptUrl.includes("YOUR-SCRIPT")) {
   refresh().catch(error=>{if (error.message!=="Sign in to continue.") $("#notice").textContent=error.message;});
 }
+window.addEventListener("beforeprint",()=>{ for (const node of $$("#reports details")) { node.dataset.wasOpen = node.open ? "1" : "0"; node.open = true; } });
+window.addEventListener("afterprint",()=>{ for (const node of $$("#reports details")) node.open = node.dataset.wasOpen === "1"; });

@@ -2,7 +2,8 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0d1117">
 <title>Teamwork | Work Tracker</title>
 <script>
 (() => {
@@ -11,7 +12,7 @@
   let theme;
   try { theme = localStorage.getItem(key); } catch {}
   if (theme !== "light" && theme !== "dark") {
-    theme = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+    theme = "dark";
   }
   root.dataset.theme = theme;
   document.addEventListener("DOMContentLoaded", () => {
@@ -37,12 +38,12 @@
 <body>
 <div class="shell">
 <aside>
-  <div class="brand"><span class="logo">✓</span><div>Teamwork<small>WORK TRACKER</small></div></div>
+  <div class="brand"><span class="logo"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg></span><div>Teamwork<small>WORK TRACKER</small></div></div>
   <nav id="nav" hidden>
-    <button data-view="tasks">▤ &nbsp; Tasks</button>
-    <button data-view="projects" data-admin>▧ &nbsp; Projects</button><button data-view="people" data-admin>♙ &nbsp; Team access</button>
-    <button data-view="attendance" data-admin hidden>▦ &nbsp; Attendance</button>
-    <button data-view="reports">▥ &nbsp; Reports</button>
+    <button data-view="tasks"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11"/><path d="m3.5 6 1.5 1.5L7 5M3.5 12l1.5 1.5L7 11M3.5 18l1.5 1.5L7 17"/></svg>Tasks</button>
+    <button data-view="projects" data-admin><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>Projects</button><button data-view="people" data-admin><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.7a3.5 3.5 0 0 1 0 6.6M18 14a6.5 6.5 0 0 1 3.5 6"/></svg>Team access</button>
+    <button data-view="attendance" data-admin hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M8 3v4M16 3v4M3.5 10h17"/></svg>Attendance</button>
+    <button data-view="reports"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>Reports</button>
   </nav>
   <div id="profile" hidden><strong id="identity"></strong><small id="role"></small><button id="password-button">Change password</button><button id="logout">Sign out</button></div>
 </aside>
@@ -50,7 +51,7 @@
   <div class="top"><span>Workspace <b>/</b> <span id="location">Sign in</span></span><div class="top-actions"><span id="today"></span><button type="button" id="reload" hidden>↻ Refresh</button><button type="button" id="theme-toggle" aria-label="Dark mode" aria-pressed="false">Light</button></div></div>
   <div id="notice" role="status"></div>
   <section id="login">
-    <div class="intro"><span class="eyebrow">TEAM WORKSPACE</span><h1>Keep work moving.</h1><p>Sign in to view assignments, update progress, and export reports.</p></div>
+    <div class="intro"><span class="eyebrow">TEAM WORKSPACE</span><h1>Keep work moving.</h1><p>Sign in to view assignments, update progress, and export reports.</p><div class="hero-points"><span>Task tracking</span><span>Attendance</span><span>Reports</span></div></div>
     <form class="card stack" data-action="login"><h2>Sign in</h2>
       <label>User ID<input name="id" autocomplete="username" required></label>
       <label>Password <small>(admin only - employees leave this empty)</small><input name="password" type="password" autocomplete="current-password"></label>
