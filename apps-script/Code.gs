@@ -18,7 +18,7 @@ const H = {
   Attendance: ["Date", "Day", "UserID", "Name", "Status", "Notes", "RecordID", "Hours"],
   Users: ["UserID", "Name", "Role", "Active", "SheetName", "Created"],
   Config: ["Setting", "Value"],
-  "Project List": ["Type", "ID", "Project", "Subtask"],   // Type = Project | Subtask | Common
+  "Project List": ["Type", "ID", "Project", "Subtask", "Parent"],   // Type = Project | Subtask | Common; Parent = ID of the parent subtask (blank = top level)
   UpdateLog: ["Date", "UserID", "TaskID", "Status", "Pending", "CurrentWork"],
 };
 const PL = "Project List";
@@ -99,6 +99,7 @@ function sheet_(name, headers) {
     sh.setFrozenRows(1);
     sh.getRange(1, 1, sh.getMaxRows(), headers.length).setNumberFormat("@"); // keep everything as plain text
   }
+  if (name === PL && String(sh.getRange(1, 5).getValue()) !== "Parent") sh.getRange(1, 5).setValue("Parent").setFontWeight("bold");   // older tabs get the new column
   return sh;
 }
 function read_(sh) {
@@ -349,23 +350,31 @@ function handle_(action, d, token) {
       if (action === "subtask/delete") {
         const s = all.filter(function (r) { return r.ID === id; })[0];
         if (!s) return fail_("Subtask unavailable.", 404);
-        deleteRows_(plSh, [s]);
+        const doomed = [s];   // a subtask takes all of its nested subtasks with it
+        for (let i = 0; i < doomed.length; i++) all.forEach(function (r) { if (r.Parent === doomed[i].ID && doomed.indexOf(r) < 0) doomed.push(r); });
+        deleteRows_(plSh, doomed);
         return ok_();
       }
       const name = clean_(d.name, 100);
       if (!name) return fail_("Enter a subtask name.", 400);
-      let project, current;
+      let project, current, parent = "";
       if (action === "subtask/rename") {
         current = all.filter(function (r) { return r.ID === id; })[0];
         project = current && current.Project;
+        parent = current ? current.Parent : "";
       } else {
         const p = findProject(clean_(d.project, 100));
         project = p && p.Project;
+        if (d.parent !== undefined && String(d.parent) !== "") {
+          const par = /^\d{1,9}$/.test(String(d.parent)) && all.filter(function (r) { return r.ID === String(Number(d.parent)); })[0];
+          if (!par || lc_(par.Project) !== lc_(project)) return fail_("Parent subtask unavailable.", 404);
+          parent = par.ID;
+        }
       }
       if (!project) return fail_("Project or subtask unavailable.", 404);
-      if (all.some(function (r) { return lc_(r.Project) === lc_(project) && lc_(r.Subtask) === lc_(name) && r.ID !== id; })) return fail_("That subtask already exists.", 409);
+      if (all.some(function (r) { return lc_(r.Project) === lc_(project) && lc_(r.Subtask) === lc_(name) && (r.Parent || "") === parent && r.ID !== id; })) return fail_("That subtask already exists here.", 409);
       if (current) { current.Subtask = name; put_(plSh, H[PL], current); }
-      else append_(plSh, H[PL], { Type: "Subtask", ID: String(nextId_()), Project: project, Subtask: name });
+      else append_(plSh, H[PL], { Type: "Subtask", ID: String(nextId_()), Project: project, Subtask: name, Parent: parent });
       return ok_();
     }
     case "member": {
@@ -597,8 +606,13 @@ function state_(me, today) {
   const users = read_(sheet_("Users", H.Users));
   const pl = read_(sheet_(PL, H[PL]));
   const subtasks = pl.filter(function (r) { return r.Type === "Subtask"; })
-    .map(function (r) { return { SubtaskID: r.ID, Project: r.Project, Name: r.Subtask }; })
+    .map(function (r) { return { SubtaskID: r.ID, Project: r.Project, Name: r.Subtask, Parent: r.Parent || "" }; })
     .sort(function (a, b) { return Number(a.SubtaskID) - Number(b.SubtaskID); });
+  // Parents only group their children; employees work on (and are assigned) the leaf subtasks.
+  const hasKids = {}, byId = {};
+  subtasks.forEach(function (s) { byId[s.SubtaskID] = s; if (s.Parent) hasKids[s.Parent] = true; });
+  const pathOf = function (s) { const names = [s.Name]; for (let p = byId[s.Parent], n = 0; p && n < 20; p = byId[p.Parent], n++) names.unshift(p.Name); return names.join(" › "); };
+  const leaves = subtasks.filter(function (s) { return !hasKids[s.SubtaskID]; });
   const targets = admin ? users.filter(function (u) { return u.Role === "employee"; }) : users.filter(function (u) { return u.UserID === me.id; });
   const tasks = [], progress = [], assignmentTasks = [], ss = ss_();
   targets.forEach(function (u) {
@@ -612,14 +626,14 @@ function state_(me, today) {
       const id = Number(r.ID), k = lc_(r.Project);
       counts[k] = (counts[k] || 0) + 1;
       if (admin) assignmentTasks.push({id:id,user_id:u.UserID,project:r.Project,round:counts[k],removed:r.Removed === "1",status:r.Status,
-        subtasks:subtasks.filter(function (s) { return lc_(s.Project) === k && assignedSubtask_(r,s.SubtaskID); }).map(function (s) { return String(s.SubtaskID); })});
+        subtasks:leaves.filter(function (s) { return lc_(s.Project) === k && assignedSubtask_(r,s.SubtaskID); }).map(function (s) { return String(s.SubtaskID); })});
       if (r.Removed === "1") return;
       tasks.push({ id: id, name: r.Project, user_id: u.UserID, due: r.Due, status: STATUSES.indexOf(r.Status) >= 0 ? r.Status : "Pending", note: r.Notes,
         project: r.Project, started: r.Started, completed: r.Completed, updated: r.Updated, assigned: r.Assigned, employee: u.Name, round: counts[k] });
-      subtasks.forEach(function (s) {
+      leaves.forEach(function (s) {
         if (lc_(s.Project) !== lc_(r.Project) || !assignedSubtask_(r, s.SubtaskID)) return;
         const p = saved[s.SubtaskID + "|" + id];
-        progress.push({ id: Number(s.SubtaskID), name: s.Name, task_id: id, status: p && p.Status ? p.Status : "Pending", note: p ? p.Notes : "", updated: p ? p.Updated : "" });
+        progress.push({ id: Number(s.SubtaskID), name: pathOf(s), task_id: id, status: p && p.Status ? p.Status : "Pending", note: p ? p.Notes : "", updated: p ? p.Updated : "" });
       });
     });
   });
@@ -636,7 +650,7 @@ function state_(me, today) {
   if (admin) {
     out.users = users.filter(function (u) { return u.Role === "employee" && Number(u.Active) >= 0; })
       .map(function (u) { return { id: u.UserID, name: u.Name, active: Number(u.Active) }; }).sort(byName("name"));
-    out.subtasks = subtasks.map(function (s) { return { id: Number(s.SubtaskID), project: s.Project, name: s.Name }; });
+    out.subtasks = subtasks.map(function (s) { return { id: Number(s.SubtaskID), project: s.Project, name: s.Name, parent: s.Parent ? Number(s.Parent) : 0 }; });
     out.commonSubtasks = pl.filter(function (r) { return r.Type === "Common"; }).map(function (r) { return { name: r.Subtask }; }).sort(byName("name"));
     out.projects = pl.filter(function (r) { return r.Type === "Project" && lc_(r.Project) !== "others"; }).map(function (r) { return { name: r.Project }; }).sort(byName("name"));
   } else {

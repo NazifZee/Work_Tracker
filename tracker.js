@@ -614,22 +614,25 @@ function collapsibleList(list, count, label, open = false) {
 }
 function manageSubtasks(project) {
   const group = element("div",undefined,"stack");
-  function edit(step) {
+  function edit(step, parent) {
     const dialog = $("#subtask-name");
     const form = $("form",dialog);
     form.dataset.action = step ? "subtask/rename" : "subtask";
     form.elements.namedItem("project").value = project;
     form.elements.namedItem("id").value = step?.id ?? "";
+    form.elements.namedItem("parent").value = parent?.id ?? "";
     form.elements.namedItem("name").value = step?.name ?? "";
-    $("h2",dialog).textContent = step ? "Rename subtask" : "Add subtask";
+    $("h2",dialog).textContent = step ? "Rename subtask" : parent ? "Add subtask inside "+parent.name : "Add subtask";
     dialog.showModal();
   }
   const steps = state.subtasks.filter(step=>step.project===project);
-  const list = element("div",undefined,"horizontal-project-list");
-  for (const step of steps) {
+  const list = element("div",undefined,"horizontal-project-list subtask-tree");
+  for (const {step,depth} of subtaskTree(steps)) {
     const line = element("div",undefined,"subtask-line");
-    line.append(element("span",step.name),button("Rename",()=>edit(step)),button("Delete",async()=>{
-      if (!confirm("Delete "+step.name+" and its progress for every assigned employee?")) return;
+    if (depth) { line.style.marginLeft = (depth*22)+"px"; line.classList.add("nested"); }
+    line.append(element("span",step.name),button("+ Sub",()=>edit(undefined,step)),button("Rename",()=>edit(step)),button("Delete",async()=>{
+      const nested = steps.some(other=>other.parent===step.id);
+      if (!confirm("Delete "+step.name+(nested ? ", every subtask inside it," : "")+" and its progress for every assigned employee?")) return;
       try {
         await api("subtask/delete",{id:step.id});
         await refresh();
@@ -1015,20 +1018,102 @@ function openAssignments(user) {
     label.append(enabled,element("span",entry.project+(entry.round ? " · Round "+entry.round+" · "+entry.status : " · New assignment")));
     legend.append(label); group.append(legend);
     const steps = state.subtasks.filter(step=>step.project===entry.project);
-    for (const step of steps) {
-      const label = element("label",undefined,"task-choice");
-      const input = element("input");
-      input.type = "checkbox"; input.value = String(step.id); input.className = "managed-subtask";
-      input.checked = entry.subtasks.includes(String(step.id)); input.disabled = !enabled.checked;
-      label.append(input,element("span",step.name)); group.append(label);
-    }
-    if (!steps.length) group.append(element("p","No subtasks defined for this project."));
-    enabled.addEventListener("change",()=>$$('.managed-subtask',group).forEach(input=>input.disabled=!enabled.checked));
+    const body = element("div",undefined,"subtask-body stack");
+    const leafCount = appendSubtaskChecks(body,steps,"managed-subtask",step=>entry.subtasks.includes(String(step.id)),!enabled.checked);
+    if (!steps.length) body.append(element("p","No subtasks defined for this project."));
+    const bar = subtaskToolbar(group,body,".managed-subtask",leafCount);
+    group.append(bar,body);
+    enabled.addEventListener("change",()=>{ $$('.managed-subtask',group).forEach(input=>input.disabled=!enabled.checked); body.dispatchEvent(new Event("change")); });
     group.dataset.original = JSON.stringify(readManagedAssignment(group));
     container.append(group);
   }
   if (!options.length) container.append(element("p","Create a project first in Projects."));
   dialog.showModal();
+}
+/** Orders a project's flat subtask list as a tree: [{step,depth,leaf}] depth-first. */
+function subtaskTree(steps) {
+  const ids = new Set(steps.map(step=>step.id));
+  const kids = new Map();
+  for (const step of steps) {
+    const key = ids.has(step.parent) ? step.parent : 0;
+    if (!kids.has(key)) kids.set(key,[]);
+    kids.get(key).push(step);
+  }
+  const rows = [];
+  (function walk(key,depth) {
+    for (const step of kids.get(key) || []) { rows.push({step,depth,leaf:!kids.has(step.id)}); walk(step.id,depth+1); }
+  })(0,0);
+  return rows;
+}
+/** Fills `body` with an indented checkbox tree. Leaves get class `leaf`; parents tick/untick their descendants. */
+function appendSubtaskChecks(body, steps, leafClass, isChecked, disabled, onLeaf) {
+  const rows = subtaskTree(steps), nodes = [];
+  for (const row of rows) {
+    const label = element("label",undefined,"task-choice");
+    label.style.marginLeft = (row.depth*22)+"px";
+    const input = element("input");
+    input.type = "checkbox";
+    if (row.leaf) {
+      input.value = String(row.step.id); input.className = leafClass;
+      input.checked = isChecked(row.step); input.disabled = disabled;
+      if (onLeaf) input.addEventListener("change",()=>onLeaf(input));
+    } else input.className = "subtask-parent";
+    label.append(input,element("span",row.step.name));
+    body.append(label);
+    nodes.push({row,input});
+  }
+  const sync = ()=>nodes.forEach((node,index)=>{
+    if (node.row.leaf) return;
+    const leaves = [];
+    for (let i = index+1; i < nodes.length && nodes[i].row.depth > node.row.depth; i++) if (nodes[i].row.leaf) leaves.push(nodes[i].input);
+    const on = leaves.filter(input=>input.checked).length;
+    node.input.checked = !!leaves.length && on === leaves.length;
+    node.input.indeterminate = on > 0 && on < leaves.length;
+    node.input.disabled = leaves.every(input=>input.disabled);
+  });
+  nodes.forEach((node,index)=>{
+    if (node.row.leaf) return;
+    node.input.addEventListener("change",()=>{
+      for (let i = index+1; i < nodes.length && nodes[i].row.depth > node.row.depth; i++) {
+        const leaf = nodes[i];
+        if (!leaf.row.leaf || leaf.input.disabled || leaf.input.checked === node.input.checked) continue;
+        leaf.input.checked = node.input.checked;
+        leaf.input.dispatchEvent(new Event("change"));
+      }
+      sync();
+    });
+  });
+  body.addEventListener("change",sync);
+  sync();
+  return rows.filter(row=>row.leaf).length;
+}
+function subtaskToolbar(group, body, selector, total) {
+  const bar = element("div",undefined,"subtask-toolbar");
+  const toggle = element("button","",undefined);
+  toggle.type = "button";
+  const all = element("button","Select all"), none = element("button","Clear all");
+  all.type = none.type = "button";
+  const setAll = value=>$$(selector,body).forEach(input=>{
+    if (input.disabled || input.checked === value) return;
+    input.checked = value;
+    input.dispatchEvent(new Event("change",{bubbles:true}));
+  });
+  all.addEventListener("click",()=>setAll(true));
+  none.addEventListener("click",()=>setAll(false));
+  let open = false;
+  const render = ()=>{
+    body.hidden = !open;
+    toggle.setAttribute("aria-expanded",String(open));
+    const done = $$(selector+":checked",body).length;
+    toggle.textContent = (open ? "▾ " : "▸ ")+"Subtasks · "+done+"/"+total+" selected";
+    all.hidden = none.hidden = !open || !total;
+  };
+  toggle.addEventListener("click",()=>{ open = !open; render(); });
+  body.addEventListener("change",render);
+  bar.update = render;
+  bar.append(toggle,all,none);
+  render();
+  return bar;
 }
 function readManagedAssignment(group) {
   const enabled = $(".project-enabled",group).checked;
@@ -1066,17 +1151,11 @@ function drawAssignmentSubtasks() {
     group.dataset.project = project;
     group.append(element("legend",state.users.find(user=>user.id===userId).name+" — "+project));
     const steps = state.subtasks.filter(step=>step.project===project);
-    if (!steps.length) group.append(element("p","No subtasks defined. This will assign the project itself."));
-    for (const step of steps) {
-      const label = element("label",undefined,"task-choice");
-      const input = element("input");
-      input.type = "checkbox";
-      input.value = String(step.id);
-      input.checked = chosen.has(input.value);
-      input.addEventListener("change",()=>input.checked ? chosen.add(input.value) : chosen.delete(input.value));
-      label.append(input,element("span",step.name));
-      group.append(label);
-    }
+    const body = element("div",undefined,"subtask-body stack");
+    if (!steps.length) body.append(element("p","No subtasks defined. This will assign the project itself."));
+    const leafCount = appendSubtaskChecks(body,steps,"leaf-subtask",step=>chosen.has(String(step.id)),false,input=>input.checked ? chosen.add(input.value) : chosen.delete(input.value));
+    if (steps.length) group.append(subtaskToolbar(group,body,".leaf-subtask",leafCount),body);
+    else group.append(body);
     container.append(group);
   }
 }
@@ -1086,8 +1165,8 @@ function assignmentData(fields) {
   const projects = fields.getAll("projects"), employees = fields.getAll("employees");
   if (!projects.length || !employees.length) throw new Error("Select at least one project and one employee.");
   const assignments = $$("#assign-subtasks fieldset").map(group=>{
-    const subtasks = $$("input:checked",group).map(input=>input.value);
-    if ($$("input",group).length && !subtasks.length) throw new Error("Choose at least one subtask for "+$("legend",group).textContent+".");
+    const subtasks = $$("input.leaf-subtask:checked",group).map(input=>input.value);
+    if ($$("input.leaf-subtask",group).length && !subtasks.length) throw new Error("Choose at least one subtask for "+$("legend",group).textContent+".");
     return {user_id:group.dataset.userId,project:group.dataset.project,subtasks};
   });
   return {projects,employees,assignments};

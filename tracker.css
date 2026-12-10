@@ -196,6 +196,8 @@ tbody tr:last-child td{border-bottom:0}
 .common-subtasks fieldset>div{max-height:220px;overflow:auto}
 .horizontal-project-list{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .horizontal-project-list>*{max-width:100%;overflow-wrap:anywhere}
+.horizontal-project-list.subtask-tree{flex-direction:column;align-items:flex-start}
+.subtask-line.nested{border-left:2px solid var(--accent-line)}
 .horizontal-project-list .subtask-line{padding:4px 10px;border:1px solid var(--line);border-radius:var(--radius);background:var(--panel)}
 .common-subtasks .horizontal-project-list .task-choice{position:relative}
 .common-subtasks .horizontal-project-list .task-choice input{position:absolute;width:1px;height:1px;min-height:0;margin:0;padding:0;border:0;opacity:0;pointer-events:none;clip-path:inset(50%)}
@@ -276,6 +278,10 @@ footer{justify-content:flex-end;margin-top:4px}
 #assign{width:min(700px,calc(100vw - 24px))}
 #manage-assignments{width:min(740px,calc(100vw - 24px))}
 .assignment-subtasks,.managed-assignment{min-width:0;display:grid;gap:10px}
+.subtask-toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.subtask-toolbar button{padding:3px 12px;font-size:12px}
+.subtask-toolbar button:first-child{margin-right:auto;border-radius:2em}
+.subtask-body[hidden]{display:none}
 .assignment-subtasks legend,.managed-assignment legend{max-width:100%;overflow-wrap:anywhere}
 ::selection{background:color-mix(in srgb,var(--accent) 30%,transparent)}
 
