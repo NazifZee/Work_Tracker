@@ -29,7 +29,17 @@ const PHASES = ["R&D", "Art", "Development"];
 const DELAY_REASONS = ["Waiting on feedback or approval", "Waiting on assets or files", "Scope or concept change", "Technical issue", "Not enough people or time", "Underestimated the work", "Other"];
 const TASK_H = ["Type", "ID", "Project", "Subtask", "Assigned", "Due", "Status", "Started", "Completed", "Updated", "Notes", "TaskID", "AssignedSubtasks", "Removed", "DelayReason", "DelayNote"];
 const ensured_ = {};
-function team_(v) { return v === "Art" || v === "Development" ? v : ""; }
+function team_(v) { return clean_(v, 40); }
+/** Teams you add yourself are kept as a comma-separated list in Config > Teams. Art, Development and R&D always exist. */
+function customTeams_() {
+  const row = read_(sheet_("Config", H.Config)).filter(function (r) { return r.Setting === "Teams"; })[0];
+  return row && row.Value ? String(row.Value).split(",").map(function (t) { return t.trim(); }).filter(String) : [];
+}
+function saveTeams_(list) {
+  const cfg = sheet_("Config", H.Config), row = read_(cfg).filter(function (r) { return r.Setting === "Teams"; })[0];
+  if (row) cfg.getRange(row._row, 2).setValue(list.join(",")); else cfg.appendRow(["Teams", list.join(",")]);
+}
+function knownTeam_(t) { return !t || ["Art", "Development", "R&D"].indexOf(t) >= 0 || customTeams_().indexOf(t) >= 0; }
 function hasEst_(v) { return v !== undefined && v !== null && String(v) !== ""; }
 function phase_(v) { return PHASES.indexOf(v) >= 0 ? v : "Development"; }
 /** adds any missing column headers to an existing tab (older sheets get the new columns automatically) */
@@ -458,7 +468,21 @@ function handle_(action, d, token) {
     case "member/team": {
       const u = read_(usersSh).filter(function (r) { return r.UserID === clean_(d.id, 80) && r.Role === "employee" && Number(r.Active) >= 0; })[0];
       if (!u) return fail_("Employee unavailable.", 404);
+      if (!knownTeam_(team_(d.team))) return fail_("Unknown team.", 400);
       u.Team = team_(d.team); put_(usersSh, H.Users, u); return ok_();
+    }
+    case "team/add": {
+      const name = team_(d.name), list = customTeams_();
+      if (!name || name.indexOf(",") >= 0) return fail_("Enter a team name (no commas).", 400);
+      if (["Art", "Development", "R&D"].concat(list).some(function (t) { return lc_(t) === lc_(name); })) return fail_("That team already exists.", 409);
+      if (list.length >= 20) return fail_("You can add up to 20 teams.", 400);
+      list.push(name); saveTeams_(list); return ok_();
+    }
+    case "team/delete": {
+      const name = team_(d.name);
+      saveTeams_(customTeams_().filter(function (t) { return t !== name; }));
+      read_(usersSh).forEach(function (r) { if (r.Team === name) { r.Team = ""; put_(usersSh, H.Users, r); } });
+      return ok_();
     }
     case "member/delete": case "access": {
       const id = clean_(d.id, 80);
@@ -718,7 +742,7 @@ function state_(me, today) {
   const byName = function (k) { return function (a, b) { return lc_(a[k]).localeCompare(lc_(b[k])); }; };
   const out = {
     assignmentVersion: 2, assignmentTasks: assignmentTasks, user: { id: me.id, name: me.name, role: me.role }, today: today, tasks: tasks, progress: progress,
-    users: [], subtasks: [], commonSubtasks: [], projects: [], updates: [], extras: [], history: [],
+    users: [], subtasks: [], commonSubtasks: [], projects: [], updates: [], extras: [], history: [], teams: [],
   };
   const log = read_(sheet_("UpdateLog", H.UpdateLog));
   out.history = log.filter(function (r) { return r.Status === "Note" && r.SubtaskID && (admin || r.UserID === me.id); })
