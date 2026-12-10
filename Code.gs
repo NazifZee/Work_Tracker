@@ -18,11 +18,40 @@ const H = {
   Attendance: ["Date", "Day", "UserID", "Name", "Status", "Notes", "RecordID", "Hours"],
   Users: ["UserID", "Name", "Role", "Active", "SheetName", "Created"],
   Config: ["Setting", "Value"],
-  "Project List": ["Type", "ID", "Project", "Subtask", "Parent"],   // Type = Project | Subtask | Common; Parent = ID of the parent subtask (blank = top level)
-  UpdateLog: ["Date", "UserID", "TaskID", "Status", "Pending", "CurrentWork"],
+  // Type = Project | Subtask | Common; Parent = ID of the parent subtask (blank = top level);
+  // Phase = R&D | Art | Development (blank = Development); Est = estimated working days (blank = none)
+  "Project List": ["Type", "ID", "Project", "Subtask", "Parent", "Phase", "Est"],
+  // Status "Note" rows are subtask notes: SubtaskID says which subtask, Kind is Pending | Progress | Finished | Delayed
+  UpdateLog: ["Date", "UserID", "TaskID", "Status", "Pending", "CurrentWork", "SubtaskID", "Kind"],
 };
 const PL = "Project List";
-const TASK_H = ["Type", "ID", "Project", "Subtask", "Assigned", "Due", "Status", "Started", "Completed", "Updated", "Notes", "TaskID", "AssignedSubtasks", "Removed"];
+const PHASES = ["R&D", "Art", "Development"];
+const DELAY_REASONS = ["Waiting on feedback or approval", "Waiting on assets or files", "Scope or concept change", "Technical issue", "Not enough people or time", "Underestimated the work", "Other"];
+const TASK_H = ["Type", "ID", "Project", "Subtask", "Assigned", "Due", "Status", "Started", "Completed", "Updated", "Notes", "TaskID", "AssignedSubtasks", "Removed", "DelayReason", "DelayNote"];
+const ensured_ = {};
+function hasEst_(v) { return v !== undefined && v !== null && String(v) !== ""; }
+function phase_(v) { return PHASES.indexOf(v) >= 0 ? v : "Development"; }
+/** adds any missing column headers to an existing tab (older sheets get the new columns automatically) */
+function ensureHeaders_(sh, headers) {
+  const key = sh.getName();
+  if (ensured_[key]) return;
+  ensured_[key] = true;
+  const cur = sh.getRange(1, 1, 1, Math.max(sh.getLastColumn(), headers.length)).getValues()[0];
+  headers.forEach(function (h, i) {
+    if (String(cur[i]) === h) return;
+    sh.getRange(1, i + 1).setValue(h).setFontWeight("bold");
+    if (!cur[i]) sh.getRange(1, i + 1, sh.getMaxRows(), 1).setNumberFormat("@");
+  });
+}
+/** date `n` working days (Mon-Fri) after `str` (YYYY-MM-DD); "" when the date is unknown */
+function addWorkdays_(str, n) {
+  const p = String(str || "").split("-").map(Number);
+  if (p.length !== 3 || !p[0] || !p[1] || !p[2]) return "";
+  const d = new Date(Date.UTC(p[0], p[1] - 1, p[2]));
+  let left = Math.max(0, Number(n) || 0);
+  while (left > 0) { d.setUTCDate(d.getUTCDate() + 1); const w = d.getUTCDay(); if (w !== 0 && w !== 6) left--; }
+  return d.toISOString().slice(0, 10);
+}
 const SESSION_SECONDS = 21600; // 6 hours (Apps Script cache maximum)
 
 /* ------------------------------------------------------------------ */
@@ -99,7 +128,7 @@ function sheet_(name, headers) {
     sh.setFrozenRows(1);
     sh.getRange(1, 1, sh.getMaxRows(), headers.length).setNumberFormat("@"); // keep everything as plain text
   }
-  if (name === PL && String(sh.getRange(1, 5).getValue()) !== "Parent") sh.getRange(1, 5).setValue("Parent").setFontWeight("bold");   // older tabs get the new column
+  if (H[name]) ensureHeaders_(sh, H[name]);
   return sh;
 }
 function read_(sh) {
@@ -160,10 +189,7 @@ function checkAdmin_(pw) {
 function userSheet_(u) {
   let sh = ss_().getSheetByName(u.SheetName);
   if (!sh) sh = sheet_(u.SheetName, TASK_H);
-  const last = sh.getRange(1, 12);
-  if (String(last.getValue()) !== "TaskID") last.setValue("TaskID");
-  if (String(sh.getRange(1, 13).getValue()) !== "AssignedSubtasks") sh.getRange(1, 13).setValue("AssignedSubtasks");   // older tabs get the new column header
-  if (String(sh.getRange(1, 14).getValue()) !== "Removed") sh.getRange(1, 14).setValue("Removed");
+  ensureHeaders_(sh, TASK_H);   // older tabs get any new column headers
   return sh;
 }
 // Blank means a legacy assignment: retain its original all-subtasks behavior.
@@ -267,13 +293,35 @@ function handle_(action, d, token) {
     if (STATUSES.indexOf(status) < 0) return fail_("Choose a status.", 400);
     if (!/^\d{1,9}$/.test(String(d.id)) || !/^\d{1,9}$/.test(String(d.task_id))) return fail_("Subtask unavailable.", 404);
     const sub0 = read_(sheet_(PL, H[PL])).filter(function (r) { return r.Type === "Subtask" && r.ID === String(Number(d.id)); })[0];
-    const sub = sub0 && { SubtaskID: sub0.ID, Project: sub0.Project, Name: sub0.Subtask };
+    const sub = sub0 && { SubtaskID: sub0.ID, Project: sub0.Project, Name: sub0.Subtask, Est: sub0.Est };
     const sh = userSheet_(me), rows = read_(sh);
     const task = rows.filter(function (r) { return r.Type === "Task" && r.ID === String(Number(d.task_id)); })[0];
     if (!sub || !task || task.Removed === "1" || lc_(task.Project) !== lc_(sub.Project) || !assignedSubtask_(task, sub.SubtaskID)) return fail_("Subtask unavailable.", 404);
     const prev = rows.filter(function (r) { return r.Type === "Subtask" && subKey_(rows, r) === sub.SubtaskID + "|" + task.ID; })[0];
-    const rec = { Type: "Subtask", ID: sub.SubtaskID, Project: sub.Project, Subtask: sub.Name, Status: status, Updated: today, Notes: clean_(d.note, 3000), TaskID: task.ID };
+    // timing: due date = assigned date + estimate (working days); a reason is needed when the work runs past it
+    const due = hasEst_(sub.Est) && task.Assigned ? addWorkdays_(task.Assigned, sub.Est) : "";
+    const doneOn = status === "Done" ? ((prev && prev.Completed) || today) : "";
+    const isLate = !!due && status !== "Pending" && (status === "Done" ? doneOn : today) > due;
+    const reason = typeof d.delay_reason === "string" && DELAY_REASONS.indexOf(d.delay_reason) >= 0 ? d.delay_reason : "";
+    const reasonNow = reason || (prev && prev.DelayReason) || "";
+    if (isLate && !reasonNow) return fail_("This subtask is past its due date (" + due + "). Pick a reason for the delay.", 400);
+    const note = clean_(d.note, 3000);
+    const rec = { Type: "Subtask", ID: sub.SubtaskID, Project: sub.Project, Subtask: sub.Name, Assigned: task.Assigned, Due: due, Status: status, Updated: today,
+      Started: (prev && prev.Started) || (status !== "Pending" ? today : ""), Completed: doneOn, Notes: note, TaskID: task.ID,
+      DelayReason: reasonNow, DelayNote: typeof d.delay_note === "string" ? clean_(d.delay_note, 300) : ((prev && prev.DelayNote) || "") };
     if (prev) { rec._row = prev._row; put_(sh, TASK_H, rec); } else append_(sh, TASK_H, rec);
+    // history: one log line for every note that is new or changed since the last save
+    const parseNotes = function (s) { try { const o = JSON.parse(String(s || "").replace(/^Work notes: /, "")); return o && typeof o === "object" ? o : {}; } catch (e) { return {}; } };
+    const was = parseNotes(prev && prev.Notes), now = parseNotes(note), kinds = { "Pending": "Pending", "In progress": "Progress", "Finish task": "Finished", "Delayed": "Delayed" };
+    const logSh = sheet_("UpdateLog", H.UpdateLog);
+    let finished = false;
+    Object.keys(kinds).forEach(function (k) {
+      const text = typeof now[k] === "string" ? now[k].trim() : "";
+      if (!text || text === String(was[k] || "").trim()) return;
+      if (kinds[k] === "Finished") finished = true;
+      append_(logSh, H.UpdateLog, { Date: today, UserID: me.id, TaskID: task.ID, Status: "Note", CurrentWork: text, SubtaskID: sub.SubtaskID, Kind: kinds[k] });
+    });
+    if (status === "Done" && !finished && !(prev && prev.Status === "Done")) append_(logSh, H.UpdateLog, { Date: today, UserID: me.id, TaskID: task.ID, Status: "Note", CurrentWork: "Marked done", SubtaskID: sub.SubtaskID, Kind: "Finished" });
     task.Updated = today;
     if (status !== "Pending" && task.Status === "Pending") {
       task.Status = "In progress";
@@ -320,25 +368,41 @@ function handle_(action, d, token) {
       return ok_();
     }
     case "common-subtask": {
-      const name = clean_(d.name, 100);
-      if (!name) return fail_("Enter a common subtask name.", 400);
-      if (rowsOf_("Common").some(function (r) { return lc_(r.Subtask) === lc_(name); })) return fail_("That common subtask already exists.", 409);
-      append_(plSh, H[PL], { Type: "Common", Subtask: name });
+      // one or several names (separated by commas or new lines) go into the library of one phase
+      const phase = phase_(d.phase);
+      const names = String(d.name || "").split(/[,\n]/).map(function (n) { return clean_(n, 100); }).filter(Boolean).slice(0, 30);
+      if (!names.length) return fail_("Enter a common subtask name.", 400);
+      const have = rowsOf_("Common").filter(function (r) { return phase_(r.Phase) === phase; }).map(function (r) { return lc_(r.Subtask); });
+      let added = 0;
+      names.forEach(function (n) {
+        if (have.indexOf(lc_(n)) >= 0) return;
+        have.push(lc_(n));
+        append_(plSh, H[PL], { Type: "Common", Subtask: n, Phase: phase }); added++;
+      });
+      if (!added) return fail_(names.length > 1 ? "Those common subtasks already exist in this phase." : "That common subtask already exists in this phase.", 409);
+      return ok_({ added: added, skipped: names.length - added });
+    }
+    case "common-subtask/delete": {
+      const phase = phase_(d.phase), name = clean_(d.name, 100);
+      const c = rowsOf_("Common").filter(function (r) { return phase_(r.Phase) === phase && lc_(r.Subtask) === lc_(name); })[0];
+      if (!c) return fail_("Common subtask unavailable.", 404);
+      deleteRows_(plSh, [c]);
       return ok_();
     }
     case "common-subtask/apply": {
       const okList = function (l) { return Array.isArray(l) && l.length > 0 && l.length <= 200 && l.every(function (x) { return typeof x === "string"; }); };
       if (!okList(d.projects) || !okList(d.subtasks)) return fail_("Select at least one project and one common subtask.", 400);
+      const phase = phase_(d.phase);
       const projects = d.projects.map(function (n) { const p = findProject(n); return p && p.Project; });
-      const commons = rowsOf_("Common");
+      const commons = rowsOf_("Common").filter(function (r) { return phase_(r.Phase) === phase; });
       const names = d.subtasks.map(function (n) { const c = commons.filter(function (r) { return lc_(r.Subtask) === lc_(n); })[0]; return c && c.Subtask; });
       if (projects.some(function (p) { return !p; }) || names.some(function (n) { return !n; })) return fail_("A selected project or common subtask is unavailable.", 400);
       const existing = rowsOf_("Subtask");
       let added = 0;
       projects.filter(function (p, i) { return projects.indexOf(p) === i; }).forEach(function (p) {
         names.filter(function (n, i) { return names.indexOf(n) === i; }).forEach(function (n) {
-          if (existing.some(function (r) { return lc_(r.Project) === lc_(p) && lc_(r.Subtask) === lc_(n); })) return;
-          const rec = { Type: "Subtask", ID: String(nextId_()), Project: p, Subtask: n };
+          if (existing.some(function (r) { return lc_(r.Project) === lc_(p) && lc_(r.Subtask) === lc_(n) && !r.Parent && phase_(r.Phase) === phase; })) return;
+          const rec = { Type: "Subtask", ID: String(nextId_()), Project: p, Subtask: n, Phase: phase };
           append_(plSh, H[PL], rec); existing.push(rec); added++;
         });
       });
@@ -357,11 +421,14 @@ function handle_(action, d, token) {
       }
       const name = clean_(d.name, 100);
       if (!name) return fail_("Enter a subtask name.", 400);
-      let project, current, parent = "";
+      let project, current, parent = "", phase = phase_(d.phase);
+      const estText = d.est === undefined || d.est === null ? "" : String(d.est).trim();
+      if (estText !== "" && !/^\d{1,3}$/.test(estText)) return fail_("Estimate must be a whole number of days (0-999), or blank.", 400);
       if (action === "subtask/rename") {
         current = all.filter(function (r) { return r.ID === id; })[0];
         project = current && current.Project;
         parent = current ? current.Parent : "";
+        phase = current ? phase_(current.Phase) : phase;
       } else {
         const p = findProject(clean_(d.project, 100));
         project = p && p.Project;
@@ -369,12 +436,13 @@ function handle_(action, d, token) {
           const par = /^\d{1,9}$/.test(String(d.parent)) && all.filter(function (r) { return r.ID === String(Number(d.parent)); })[0];
           if (!par || lc_(par.Project) !== lc_(project)) return fail_("Parent subtask unavailable.", 404);
           parent = par.ID;
+          phase = phase_(par.Phase);   // a nested subtask always stays in its parent's phase
         }
       }
       if (!project) return fail_("Project or subtask unavailable.", 404);
-      if (all.some(function (r) { return lc_(r.Project) === lc_(project) && lc_(r.Subtask) === lc_(name) && (r.Parent || "") === parent && r.ID !== id; })) return fail_("That subtask already exists here.", 409);
-      if (current) { current.Subtask = name; put_(plSh, H[PL], current); }
-      else append_(plSh, H[PL], { Type: "Subtask", ID: String(nextId_()), Project: project, Subtask: name, Parent: parent });
+      if (all.some(function (r) { return lc_(r.Project) === lc_(project) && lc_(r.Subtask) === lc_(name) && (r.Parent || "") === parent && phase_(r.Phase) === phase && r.ID !== id; })) return fail_("That subtask already exists here.", 409);
+      if (current) { current.Subtask = name; if (d.est !== undefined) current.Est = estText; put_(plSh, H[PL], current); }
+      else append_(plSh, H[PL], { Type: "Subtask", ID: String(nextId_()), Project: project, Subtask: name, Parent: parent, Phase: phase, Est: estText });
       return ok_();
     }
     case "member": {
@@ -606,7 +674,7 @@ function state_(me, today) {
   const users = read_(sheet_("Users", H.Users));
   const pl = read_(sheet_(PL, H[PL]));
   const subtasks = pl.filter(function (r) { return r.Type === "Subtask"; })
-    .map(function (r) { return { SubtaskID: r.ID, Project: r.Project, Name: r.Subtask, Parent: r.Parent || "" }; })
+    .map(function (r) { return { SubtaskID: r.ID, Project: r.Project, Name: r.Subtask, Parent: r.Parent || "", Phase: phase_(r.Phase), Est: r.Est }; })
     .sort(function (a, b) { return Number(a.SubtaskID) - Number(b.SubtaskID); });
   // Parents only group their children; employees work on (and are assigned) the leaf subtasks.
   const hasKids = {}, byId = {};
@@ -633,7 +701,10 @@ function state_(me, today) {
       leaves.forEach(function (s) {
         if (lc_(s.Project) !== lc_(r.Project) || !assignedSubtask_(r, s.SubtaskID)) return;
         const p = saved[s.SubtaskID + "|" + id];
-        progress.push({ id: Number(s.SubtaskID), name: pathOf(s), task_id: id, status: p && p.Status ? p.Status : "Pending", note: p ? p.Notes : "", updated: p ? p.Updated : "" });
+        const due = hasEst_(s.Est) && r.Assigned ? addWorkdays_(r.Assigned, s.Est) : "";
+        progress.push({ id: Number(s.SubtaskID), name: pathOf(s), task_id: id, status: p && p.Status ? p.Status : "Pending", note: p ? p.Notes : "", updated: p ? p.Updated : "",
+          user_id: u.UserID, employee: u.Name, project: r.Project, round: counts[k], phase: s.Phase, est: hasEst_(s.Est) ? Number(s.Est) : null, assigned: r.Assigned || "", due: due,
+          started: p ? p.Started : "", completed: p ? p.Completed : "", delay_reason: p ? p.DelayReason : "", delay_note: p ? p.DelayNote : "" });
       });
     });
   });
@@ -641,20 +712,22 @@ function state_(me, today) {
   const byName = function (k) { return function (a, b) { return lc_(a[k]).localeCompare(lc_(b[k])); }; };
   const out = {
     assignmentVersion: 2, assignmentTasks: assignmentTasks, user: { id: me.id, name: me.name, role: me.role }, today: today, tasks: tasks, progress: progress,
-    users: [], subtasks: [], commonSubtasks: [], projects: [], updates: [], extras: [],
+    users: [], subtasks: [], commonSubtasks: [], projects: [], updates: [], extras: [], history: [],
   };
   const log = read_(sheet_("UpdateLog", H.UpdateLog));
+  out.history = log.filter(function (r) { return r.Status === "Note" && r.SubtaskID && (admin || r.UserID === me.id); })
+    .map(function (r) { return { user_id: r.UserID, task_id: Number(r.TaskID), subtask_id: Number(r.SubtaskID), date: r.Date, kind: r.Kind || "Progress", text: r.CurrentWork }; });
   out.extras = log.filter(function (r) { return r.Status === "Extra" && (admin || r.UserID === me.id); }).reverse()
     .map(function (r) { return { user_id: r.UserID, date: r.Date, note: r.CurrentWork }; })
     .sort(function (a, b) { return b.date.localeCompare(a.date); });
   if (admin) {
     out.users = users.filter(function (u) { return u.Role === "employee" && Number(u.Active) >= 0; })
       .map(function (u) { return { id: u.UserID, name: u.Name, active: Number(u.Active) }; }).sort(byName("name"));
-    out.subtasks = subtasks.map(function (s) { return { id: Number(s.SubtaskID), project: s.Project, name: s.Name, parent: s.Parent ? Number(s.Parent) : 0 }; });
-    out.commonSubtasks = pl.filter(function (r) { return r.Type === "Common"; }).map(function (r) { return { name: r.Subtask }; }).sort(byName("name"));
+    out.subtasks = subtasks.map(function (s) { return { id: Number(s.SubtaskID), project: s.Project, name: s.Name, parent: s.Parent ? Number(s.Parent) : 0, phase: s.Phase, est: hasEst_(s.Est) ? Number(s.Est) : null }; });
+    out.commonSubtasks = pl.filter(function (r) { return r.Type === "Common"; }).map(function (r) { return { name: r.Subtask, phase: phase_(r.Phase) }; }).sort(byName("name"));
     out.projects = pl.filter(function (r) { return r.Type === "Project" && lc_(r.Project) !== "others"; }).map(function (r) { return { name: r.Project }; }).sort(byName("name"));
   } else {
-    out.updates = log.filter(function (r) { return r.UserID === me.id && r.Status !== "Extra" && tasks.some(function (t) { return String(t.id) === String(r.TaskID); }); }).reverse()
+    out.updates = log.filter(function (r) { return r.UserID === me.id && r.Status !== "Extra" && r.Status !== "Note" && tasks.some(function (t) { return String(t.id) === String(r.TaskID); }); }).reverse()
       .map(function (r) { return { task_id: Number(r.TaskID), date: r.Date, status: r.Status, pending: r.Pending, current_work: r.CurrentWork }; });
   }
   return out;

@@ -90,15 +90,17 @@
     <div class="card common-subtasks">
       <h2>Common subtasks</h2>
       <form class="toolbar" data-action="common-subtask">
-        <label>Subtask name<input name="name" maxlength="100" required></label>
+        <input type="hidden" name="phase" value="Art">
+        <label>Subtask name <span class="pill" id="library-target"></span><input name="name" maxlength="400" placeholder="Add one, or several separated by commas" required></label>
         <button>Add to library</button>
       </form>
       <form class="stack" data-action="common-subtask/apply">
+        <input type="hidden" name="phase" value="Art">
         <div class="work-note-grid">
-          <fieldset class="task-editor"><legend>Common subtasks</legend><div id="common-subtask-options" class="stack"></div></fieldset>
-          <fieldset class="task-editor"><legend>Projects</legend><div id="common-project-options" class="stack"></div></fieldset>
+          <fieldset class="task-editor"><legend>Common subtasks by phase</legend><div id="phase-tabs" class="phase-tabs" role="tablist" aria-label="Phase"></div><p class="hint">Tick the subtasks to add. Use × to remove one from the library.</p><div id="common-subtask-options" class="stack"></div></fieldset>
+          <fieldset class="task-editor"><legend>Projects</legend><p class="hint">Tick the projects to add them to.</p><div id="common-project-options" class="stack"></div></fieldset>
         </div>
-        <button class="primary">Add selected subtasks</button>
+        <div class="toolbar apply-row"><button class="primary">Add selected subtasks</button><span>into phase <strong id="apply-phase"></strong></span></div>
       </form>
     </div>
     <div class="card project-catalog"><h2>Project list</h2><div id="project-list"></div></div>
@@ -151,7 +153,12 @@
   </section>
   <section id="reports" hidden>
     <div class="intro heading"><div><h1>Reports</h1><p>View or export project work for a day or month.</p></div><div class="toolbar"><button id="csv">Export CSV</button><button class="primary" id="print">Export PDF</button></div></div>
-    <div class="card">
+    <div class="phase-tabs" role="tablist" aria-label="Report type"><button type="button" id="rt-progress" role="tab" aria-selected="true">Project progress</button><button type="button" id="rt-period" role="tab" aria-selected="false">Daily / monthly report</button></div>
+    <div class="card" id="progress-card">
+      <div class="toolbar"><label>Project<select id="pg-project"></select></label><label data-admin>Employee<select id="pg-employee"></select></label><label>Show<select id="pg-status"><option value="">All</option><option value="open">Open</option><option value="late">Late or overdue</option><option value="done">Completed</option></select></label><span class="tabs-inline" data-employee><button type="button" id="pg-view-project" aria-pressed="true">By project</button><button type="button" id="pg-view-day" aria-pressed="false">By day</button></span></div>
+      <div id="progress-body" class="stack"></div>
+    </div>
+    <div class="card" id="period-card" hidden>
       <div class="toolbar"><label>Period<select id="period"><option value="date">Daily</option><option value="month">Monthly</option></select></label><label>Date<input id="report-date" type="date" required></label><label data-admin>Employee<select id="report-employee"></select></label><label>Project<select id="report-project"></select></label></div>
       <div id="report">
         <div class="report-title"><h2>Work report</h2><p id="report-range"></p></div>
@@ -189,8 +196,9 @@
 </form></dialog>
 <dialog id="subtask-name"><form class="stack" data-action="subtask">
 <h2>Add subtask</h2>
-<input type="hidden" name="project"><input type="hidden" name="id"><input type="hidden" name="parent">
+<input type="hidden" name="project"><input type="hidden" name="id"><input type="hidden" name="parent"><input type="hidden" name="phase">
 <label>Subtask name<input name="name" maxlength="100" required></label>
+<label>Estimate (working days) <small>Optional. The due date is the assigned date plus this.</small><input name="est" type="number" min="0" max="999" step="1" inputmode="numeric"></label>
 <footer><button type="button" data-close>Cancel</button><button class="primary">Save</button></footer>
 </form></dialog>
 </body>

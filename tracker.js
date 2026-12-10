@@ -309,14 +309,17 @@ function subtaskNoteCells(step) {
   return [notes.Pending || "—",notes["In progress"] || "—",notes["Finish task"] || "—",
     notes.Delayed || "—"];
 }
-function subtaskUpdate(taskId, id, changes, complete = false) {
+const DELAY_REASONS = ["Waiting on feedback or approval","Waiting on assets or files","Scope or concept change","Technical issue","Not enough people or time","Underestimated the work","Other"];
+function subtaskUpdate(taskId, id, changes, complete = false, delay) {
   const saved = state.progress.find(step=>step.task_id===taskId && String(step.id)===String(id));
   const status = complete ? "Done" : saved?.status === "Done" ? "Done" :
     Object.hasOwn(changes,"In progress") || Object.hasOwn(changes,"Finish task") ? "In progress" :
     Object.hasOwn(changes,"Pending") ? "Pending" : saved?.status || "Pending";
   const note = "Work notes: " + JSON.stringify(changes);
   if (note.length > 3000) throw new Error("Shorten the subtask notes to save them.");
-  return {id,task_id:taskId,status,note};
+  const update = {id,task_id:taskId,status,note};
+  if (delay) { update.delay_reason = delay.reason; update.delay_note = delay.note; }
+  return update;
 }
 function subtaskEditor(task, draft, steps) {
   const group = element("div",undefined,"stack");
@@ -326,7 +329,7 @@ function subtaskEditor(task, draft, steps) {
   draft.openSteps ??= new Set();
   draft.steps ??= {};
   for (const step of steps) {
-    const control = button(step.name+" · "+step.status,()=>{
+    const control = button(step.name+" · "+step.status+(step.status !== "Done" && stepTiming(step)?.late ? " · late" : ""),()=>{
       if (draft.openSteps.has(step.id)) draft.openSteps.delete(step.id);
       else draft.openSteps.add(step.id);
       drawBatch();
@@ -373,10 +376,32 @@ function subtaskEditor(task, draft, steps) {
       inputs.append(field);
     }
     card.append(choices,inputs);
+    const delay = (draft.delay ??= {})[step.id] ??= {reason:step.delay_reason || "",note:step.delay_note || ""};
+    if (step.due) {
+      card.append(element("p","Due "+fmtDay(step.due)+(step.est != null ? " · estimate "+step.est+" working day"+(step.est===1 ? "" : "s") : "")));
+      if (step.completed ? step.completed > step.due : state.today > step.due) {
+        const why = element("div",undefined,"work-note-grid");
+        const reasonField = element("label","Why is this late? (required)");
+        const select = element("select");
+        select.append(new Option("Pick a reason",""),...DELAY_REASONS.map(reason=>new Option(reason,reason)));
+        select.value = delay.reason;
+        select.addEventListener("change",()=>{ delay.reason = select.value; markEdited(); });
+        reasonField.append(select);
+        const detailField = element("label","Details");
+        const detail = element("input");
+        detail.maxLength = 300;
+        detail.placeholder = "What happened, in a line";
+        detail.value = delay.note;
+        detail.addEventListener("input",()=>{ delay.note = detail.value; markEdited(); });
+        detailField.append(detail);
+        why.append(reasonField,detailField);
+        card.append(why);
+      }
+    }
     const saveStep = async (control, complete = false)=>{
       control.disabled = true;
       try {
-        await api("subtask/progress",subtaskUpdate(task.id,step.id,change,complete));
+        await api("subtask/progress",subtaskUpdate(task.id,step.id,change,complete,delay));
         draft.openSteps.delete(step.id);
         draft.editedSteps?.delete(step.id);
         delete draft.steps[step.id];
@@ -574,7 +599,180 @@ function drawAdminReport(tasks, extras) {
     button("Expand all",()=>cards.forEach(card=>{ card.open = true; })),button("Collapse all",()=>cards.forEach(card=>{ card.open = false; })));
   holder.replaceChildren(bar,...cards);
 }
+/* ---------- Project progress report ----------
+   Admin: project > phase > employee > subtask. Employee: their own projects > phase > subtask.
+   Each subtask shows assigned / started / done / due dates, days estimated and an on-time or late tag;
+   click it for every saved note (pending, progress, finish, delayed) and extra work done while it was open. */
+const reportClosed2 = new Set();   // project / phase / employee sections the user folded (all start open)
+const reportOpenSteps = new Set(); // subtask rows whose notes are showing
+let progressView = "project";
+const KIND_CHIP = {Pending:"pending",Progress:"in-progress",Finished:"done",Delayed:"delayed","Extra work":"extra"};
+function fmtDay(value) {
+  if (!value) return "–";
+  const date = new Date(value+"T00:00:00");
+  return isNaN(date) ? value : date.toLocaleDateString("en-GB",{day:"2-digit",month:"short"});
+}
+function dayDiff(from, to) { return Math.round((Date.parse(to+"T00:00:00Z")-Date.parse(from+"T00:00:00Z"))/864e5); }
+function stepTiming(step) {
+  if (!step.due) return null;
+  if (step.completed) {
+    const late = dayDiff(step.due,step.completed);
+    return late > 0 ? {cls:"late",text:"Late "+late+"d",late:true} : {cls:"done",text:"On time"};
+  }
+  const over = dayDiff(step.due,state.today);
+  if (over > 0) return {cls:"late",text:"Overdue "+over+"d",late:true,overdue:true};
+  return over === 0 ? {cls:"in-progress",text:"Due today"} : {cls:"pending",text:"Due in "+(-over)+"d"};
+}
+function stepEntries(step) {
+  const own = state.history.filter(item=>item.user_id===step.user_id && item.task_id===step.task_id && item.subtask_id===step.id)
+    .map(item=>({date:item.date,kind:item.kind,text:item.text}));
+  const extras = step.started ? state.extras.filter(item=>item.user_id===step.user_id && item.date>=step.started && item.date<=(step.completed || state.today))
+    .map(item=>({date:item.date,kind:"Extra work",text:item.note})) : [];
+  return own.concat(extras).sort((a,b)=>a.date.localeCompare(b.date));
+}
+function noteLine(date, kind, text, label) {
+  const line = element("div",undefined,"rp-note");
+  line.append(element("b",fmtDay(date)),element("span",kind,"chip "+(KIND_CHIP[kind] || "pending")));
+  line.append(element("span",(label ? label+": " : "")+text));
+  return line;
+}
+function reportStepRow(step, admin) {
+  const key = step.user_id+"|"+step.task_id+"|"+step.id;
+  const isOpen = reportOpenSteps.has(key);
+  const timing = stepTiming(step);
+  const holder = element("div",undefined,"rp-step");
+  const row = element("div",undefined,"rp-grid rp-row"+(isOpen ? " open" : ""));
+  const name = element("span",undefined,"rp-name");
+  name.append(element("span",isOpen ? "▾" : "▸","rp-caret"),step.name);
+  row.append(name,element("span",fmtDay(step.assigned)),element("span",fmtDay(step.started)),element("span",fmtDay(step.completed)),
+    element("span",fmtDay(step.due)),element("span",step.est == null ? "–" : step.est+"d"));
+  const tag = element("span");
+  tag.append(timing ? element("span",timing.text,"chip "+timing.cls) : element("span",step.status,"chip "+step.status.toLowerCase().replace(" ","-")));
+  row.append(tag);
+  accordion(row,()=>{ if (isOpen) reportOpenSteps.delete(key); else reportOpenSteps.add(key); drawProgressReport(); });
+  holder.append(row);
+  if (isOpen) {
+    const panel = element("div",undefined,"rp-notes");
+    const entries = stepEntries(step);
+    if (!entries.length) panel.append(element("p","No notes saved for this subtask yet.","empty"));
+    for (const entry of entries) panel.append(noteLine(entry.date,entry.kind,entry.text));
+    if (timing?.late) {
+      const why = element("div",undefined,"rp-why"+(step.delay_reason ? "" : " missing"));
+      why.append(element("strong",step.delay_reason ? "Reason for delay: " : "No reason for the delay added yet."));
+      if (step.delay_reason) why.append(document.createTextNode(step.delay_reason+(step.delay_note ? " – "+step.delay_note : "")));
+      else if (!admin) why.append(document.createTextNode(" Open Tasks, edit this subtask and pick a reason."));
+      panel.append(why);
+    }
+    holder.append(panel);
+  }
+  return holder;
+}
+function reportSection(key, bar, content) {
+  const closed = reportClosed2.has(key);
+  const section = element("div",undefined,"rp-section");
+  bar.classList.add("rp-bar");
+  bar.setAttribute("aria-expanded",String(!closed));
+  bar.append(element("span",closed ? "▸" : "▾","chev"));
+  accordion(bar,()=>{ if (closed) reportClosed2.delete(key); else reportClosed2.add(key); drawProgressReport(); });
+  section.append(bar);
+  if (!closed) section.append(content());
+  return section;
+}
+function projectState(steps) {
+  if (steps.every(step=>step.status==="Done")) return {cls:"done",text:"Completed"};
+  if (steps.some(step=>stepTiming(step)?.overdue)) return {cls:"late",text:"Delayed"};
+  return steps.some(step=>step.status!=="Pending") ? {cls:"in-progress",text:"In progress"} : {cls:"pending",text:"Pending"};
+}
+function progressDayView(body) {
+  const days = new Map();
+  const add = (date,line)=>{ if (!days.has(date)) days.set(date,[]); days.get(date).push(line); };
+  for (const item of state.history) {
+    const step = state.progress.find(other=>other.task_id===item.task_id && other.id===item.subtask_id);
+    add(item.date,{label:(step ? step.project+" · "+step.name : "Subtask"),kind:item.kind,text:item.text});
+  }
+  for (const item of state.extras) add(item.date,{label:"Extra work",kind:"Extra work",text:item.note});
+  if (!days.size) return body.replaceChildren(element("p","No notes saved yet.","empty"));
+  body.replaceChildren(...[...days.keys()].sort().reverse().map(date=>{
+    const card = element("div",undefined,"rp-day");
+    card.append(element("h3",fmtDay(date)+" · "+days.get(date).length+" note"+(days.get(date).length===1 ? "" : "s")));
+    for (const line of days.get(date)) card.append(noteLine(date,line.kind,line.text,line.kind==="Extra work" ? "" : line.label));
+    return card;
+  }));
+}
+function drawProgressReport() {
+  if (!state) return;
+  const admin = state.user.role === "admin";
+  const body = $("#progress-body");
+  setOptions("#pg-project",[...new Set(state.progress.map(step=>step.project))].sort().map(name=>[name,name]));
+  if (admin) {
+    const people = new Map(state.progress.map(step=>[step.user_id,step.employee+" ("+step.user_id+")"]));
+    setOptions("#pg-employee",[...people].sort((a,b)=>a[1].localeCompare(b[1])));
+  }
+  $("#pg-view-project").setAttribute("aria-pressed",String(progressView==="project"));
+  $("#pg-view-day").setAttribute("aria-pressed",String(progressView==="day"));
+  if (!admin && progressView === "day") return progressDayView(body);
+  const project = $("#pg-project").value, person = admin ? $("#pg-employee").value : "", show = $("#pg-status").value;
+  const mine = state.progress.filter(step=>(!project || step.project===project) && (!person || step.user_id===person));
+  const byProject = new Map();
+  for (const step of mine) { if (!byProject.has(step.project)) byProject.set(step.project,[]); byProject.get(step.project).push(step); }
+  const cards = [];
+  for (const [name,steps] of [...byProject].sort((a,b)=>a[0].localeCompare(b[0]))) {
+    const info = projectState(steps);
+    if (show === "open" && info.text === "Completed") continue;
+    if (show === "done" && info.text !== "Completed") continue;
+    if (show === "late" && !steps.some(step=>stepTiming(step)?.late)) continue;
+    const done = steps.filter(step=>step.status==="Done").length;
+    const overdue = steps.filter(step=>stepTiming(step)?.overdue).length;
+    const lateDone = steps.filter(step=>step.completed && stepTiming(step)?.late).length;
+    const people = new Set(steps.map(step=>step.user_id)).size;
+    const since = steps.map(step=>step.assigned).filter(Boolean).sort()[0];
+    const head = element("div");
+    head.append(element("strong",name),element("span",info.text,"chip "+info.cls),element("span","Assigned "+fmtDay(since),"rp-meta"));
+    cards.push(reportSection("p|"+name,head,()=>{
+      const inner = element("div",undefined,"stack");
+      const tiles = element("div",undefined,"stats rp-tiles");
+      for (const [label,value] of [[admin ? "Employees" : "Rounds",admin ? people : new Set(steps.map(step=>step.task_id)).size],["Subtasks done",done+" / "+steps.length],["Overdue",overdue],["Finished late",lateDone]]) {
+        const tile = element("div",undefined,"stat");
+        tile.append(element("span",label),element("strong",String(value)));
+        tiles.append(tile);
+      }
+      inner.append(tiles);
+      PHASES.forEach((phase,index)=>{
+        const inPhase = steps.filter(step=>step.phase===phase.key);
+        if (!inPhase.length) return;
+        const phaseDone = inPhase.filter(step=>step.status==="Done").length;
+        const phaseHead = element("div");
+        phaseHead.append(element("span",String(index+1).padStart(2,"0"),"phase-no"),element("strong",phase.label),element("span",phase.team,"pill"),element("span",phaseDone+"/"+inPhase.length+" done","pill"));
+        inner.append(reportSection("f|"+name+"|"+phase.key,phaseHead,()=>{
+          const content = element("div",undefined,"rp-phase-body");
+          const header = element("div",undefined,"rp-grid rp-head");
+          for (const label of ["Subtask","Assigned","Started","Done","Due","Est","Timing"]) header.append(element("span",label));
+          const groups = new Map();
+          for (const step of inPhase) { const id = step.user_id+"|"+step.task_id; if (!groups.has(id)) groups.set(id,[]); groups.get(id).push(step); }
+          const block = steps=>{
+            const table = element("div",undefined,"rp-table");
+            table.append(header.cloneNode(true),...steps.map(step=>reportStepRow(step,admin)));
+            return table;
+          };
+          if (!admin) { content.append(block(inPhase)); return content; }
+          for (const [id,list] of [...groups].sort((a,b)=>a[1][0].employee.localeCompare(b[1][0].employee))) {
+            const first = list[0], count = list.filter(step=>step.status==="Done").length;
+            const userHead = element("div");
+            userHead.append(element("span",first.employee.slice(0,1).toUpperCase(),"avatar"),element("strong",first.employee),
+              element("span",first.user_id+(first.round>1 ? " · Round "+first.round : ""),"rp-meta"),element("span",count+"/"+list.length+" done","pill"));
+            content.append(reportSection("u|"+name+"|"+phase.key+"|"+id,userHead,()=>block(list)));
+          }
+          return content;
+        }));
+      });
+      return inner;
+    }));
+  }
+  if (!cards.length) return body.replaceChildren(element("p",mine.length ? "No projects match these filters." : "No assigned subtasks yet.","empty"));
+  body.replaceChildren(...cards);
+}
 function drawReports() {
+  drawProgressReport();
   const date = $("#report-date").value;
   const admin = state.user.role === "admin";
   const employee = $("#report-employee");
@@ -612,51 +810,132 @@ function collapsibleList(list, count, label, open = false) {
   details.append(element("summary",label+" ("+count+")"),list);
   return details;
 }
+/* The three separate phases every project is split into. `key` is what the sheet stores. */
+const PHASES = [
+  {key:"R&D",label:"R&D",team:"Whole team"},
+  {key:"Art",label:"Art team",team:"Artists"},
+  {key:"Development",label:"Development team",team:"Developers"}
+];
+const phaseOf = step => PHASES.find(phase=>phase.key===step.phase) || PHASES[2];
+const openPhases = new Set();   // "project|phase" keys of phase sections that are open
+const openSteps = new Set();    // ids of subtasks whose nested subtasks are showing
+let libraryPhase = "Art";
+function leafCount(steps) { return steps.filter(step=>!steps.some(other=>other.parent===step.id)).length; }
+function accordion(bar, toggle) {
+  bar.setAttribute("role","button");
+  bar.tabIndex = 0;
+  bar.addEventListener("click",event=>{ if (!event.target.closest("button")) toggle(); });
+  bar.addEventListener("keydown",event=>{ if ((event.key==="Enter" || event.key===" ") && event.target===bar) { event.preventDefault(); toggle(); } });
+}
 function manageSubtasks(project) {
-  const group = element("div",undefined,"stack");
-  function edit(step, parent) {
+  const group = element("div",undefined,"phase-list");
+  const steps = state.subtasks.filter(step=>step.project===project);
+  function edit(step, parent, phase) {
     const dialog = $("#subtask-name");
     const form = $("form",dialog);
     form.dataset.action = step ? "subtask/rename" : "subtask";
     form.elements.namedItem("project").value = project;
     form.elements.namedItem("id").value = step?.id ?? "";
     form.elements.namedItem("parent").value = parent?.id ?? "";
+    form.elements.namedItem("phase").value = step?.phase ?? parent?.phase ?? phase ?? "Development";
     form.elements.namedItem("name").value = step?.name ?? "";
-    $("h2",dialog).textContent = step ? "Rename subtask" : parent ? "Add subtask inside "+parent.name : "Add subtask";
+    form.elements.namedItem("est").value = step?.est ?? "";
+    $("h2",dialog).textContent = step ? "Edit subtask" : parent ? "Add subtask inside "+parent.name : "Add subtask";
     dialog.showModal();
   }
-  const steps = state.subtasks.filter(step=>step.project===project);
-  const list = element("div",undefined,"horizontal-project-list subtask-tree");
-  for (const {step,depth} of subtaskTree(steps)) {
-    const line = element("div",undefined,"subtask-line");
-    if (depth) { line.style.marginLeft = (depth*22)+"px"; line.classList.add("nested"); }
-    line.append(element("span",step.name),button("+ Sub",()=>edit(undefined,step)),button("Rename",()=>edit(step)),button("Delete",async()=>{
-      const nested = steps.some(other=>other.parent===step.id);
-      if (!confirm("Delete "+step.name+(nested ? ", every subtask inside it," : "")+" and its progress for every assigned employee?")) return;
+  const redraw = ()=>drawProjectList();
+  function stepRow(step, mine, depth) {
+    const kids = mine.filter(other=>other.parent===step.id);
+    const holder = element("div");
+    const actions = [button("+ Sub",()=>{ openSteps.add(step.id); edit(undefined,step); }),button("Edit",()=>edit(step)),button("Delete",async()=>{
+      if (!confirm("Delete "+step.name+(kids.length ? ", every subtask inside it," : "")+" and its progress for every assigned employee?")) return;
       try {
         await api("subtask/delete",{id:step.id});
         await refresh();
       } catch (error) { $("#notice").textContent = error.message; }
-    }));
-    list.append(line);
+    })];
+    const estimate = step.est == null ? null : element("span",step.est+"d","pill");
+    if (!kids.length) {
+      const line = element("div",undefined,"subtask-line step-leaf");
+      line.append(element("span",step.name,"step-name"),...(estimate ? [estimate] : []),...actions);
+      holder.append(line);
+      return holder;
+    }
+    const isOpen = openSteps.has(step.id);
+    const bar = element("div",undefined,"step-bar"+(isOpen ? " open" : ""));
+    bar.setAttribute("aria-expanded",String(isOpen));
+    bar.append(element("strong",step.name,"step-name"),element("span",leafCount(descendants(mine,step))+" subtasks","pill"),...actions,element("span",isOpen ? "▾" : "▸","chev"));
+    accordion(bar,()=>{ if (isOpen) openSteps.delete(step.id); else openSteps.add(step.id); redraw(); });
+    holder.append(bar);
+    if (isOpen) {
+      const inner = element("div",undefined,"step-kids");
+      for (const kid of kids) inner.append(stepRow(kid,mine,depth+1));
+      holder.append(inner);
+    }
+    return holder;
   }
-  group.append(collapsibleList(list,steps.length,"Subtasks"));
-  const addButton = button("+ Add subtask",()=>edit());
-  addButton.classList.add("add-subtask");
-  group.append(addButton);
+  function descendants(mine, step) {
+    const out = [];
+    const walk = parent=>{ for (const kid of mine.filter(other=>other.parent===parent.id)) { out.push(kid); walk(kid); } };
+    walk(step);
+    return out;
+  }
+  PHASES.forEach((phase,index)=>{
+    const mine = steps.filter(step=>phaseOf(step)===phase);
+    const key = project+"|"+phase.key;
+    const isOpen = openPhases.has(key);
+    const section = element("div",undefined,"phase-section");
+    const bar = element("div",undefined,"phase-bar"+(isOpen ? " open" : ""));
+    bar.setAttribute("aria-expanded",String(isOpen));
+    bar.append(element("span",String(index+1).padStart(2,"0"),"phase-no"),element("strong",phase.label),element("span",phase.team,"pill"),
+      element("span",leafCount(mine)+" subtasks","pill"),element("span",isOpen ? "▾" : "▸","chev"));
+    accordion(bar,()=>{ if (isOpen) openPhases.delete(key); else openPhases.add(key); redraw(); });
+    section.append(bar);
+    if (isOpen) {
+      const body = element("div",undefined,"phase-body");
+      const parents = mine.filter(step=>mine.some(other=>other.parent===step.id));
+      const tops = mine.filter(step=>!mine.some(other=>other.id===step.parent));
+      if (!tops.length) body.append(element("p","No subtasks yet.","empty"));
+      for (const step of tops) body.append(stepRow(step,mine,0));
+      const actions = element("div",undefined,"phase-actions");
+      const add = button("+ Add subtask",()=>edit(undefined,undefined,phase.key));
+      add.classList.add("add-subtask");
+      actions.append(add);
+      if (parents.length) {
+        const all = parents.every(step=>openSteps.has(step.id));
+        actions.append(button(all ? "Collapse all" : "Expand all",()=>{ for (const step of parents) all ? openSteps.delete(step.id) : openSteps.add(step.id); redraw(); }));
+      }
+      body.append(actions);
+      section.append(body);
+    }
+    group.append(section);
+  });
   return group;
 }
 function renderCommonSubtasks() {
   const form = $('form[data-action="common-subtask/apply"]');
-  for (const [selector, field, entries] of [
-    ["#common-subtask-options","subtasks",state.commonSubtasks],
-    ["#common-project-options","projects",state.projects],
-  ]) {
+  const phase = PHASES.find(item=>item.key===libraryPhase) || PHASES[1];
+  form.elements.namedItem("phase").value = phase.key;
+  $('form[data-action="common-subtask"]').elements.namedItem("phase").value = phase.key;
+  $("#library-target").textContent = "adds to "+phase.label;
+  $("#apply-phase").textContent = phase.label;
+  $("#phase-tabs").replaceChildren(...PHASES.map(item=>{
+    const tab = button(item.label,()=>{ libraryPhase = item.key; renderCommonSubtasks(); });
+    tab.setAttribute("role","tab");
+    tab.setAttribute("aria-selected",String(item===phase));
+    return tab;
+  }));
+  const entriesFor = {
+    subtasks:state.commonSubtasks.filter(entry=>entry.phase===phase.key),
+    projects:state.projects
+  };
+  for (const [selector, field] of [["#common-subtask-options","subtasks"],["#common-project-options","projects"]]) {
+    const entries = entriesFor[field];
     const container = $(selector);
-    const open = $("details",container)?.open;
     const list = element("div",undefined,"horizontal-project-list");
     const previous = new Set(new FormData(form).getAll(field));
     for (const {name} of entries) {
+      const wrap = element("div",undefined,"chip-wrap"+(field==="subtasks" ? " has-remove" : ""));
       const label = element("label",undefined,"task-choice");
       const input = element("input");
       input.type = "checkbox";
@@ -664,17 +943,55 @@ function renderCommonSubtasks() {
       input.value = name;
       input.checked = previous.has(name);
       label.append(input,element("span",name));
-      list.append(label);
+      wrap.append(label);
+      if (field==="subtasks") {
+        const remove = button("×",async()=>{
+          if (!confirm("Remove "+name+" from the "+phase.label+" library? Projects that already have it keep it.")) return;
+          try {
+            await api("common-subtask/delete",{name,phase:phase.key});
+            await refresh();
+          } catch (error) { $("#notice").textContent = error.message; }
+        });
+        remove.className = "chip-remove";
+        remove.setAttribute("aria-label","Remove "+name+" from the library");
+        wrap.append(remove);
+      }
+      list.append(wrap);
     }
-    if (!entries.length) list.append(element("p",field==="projects"?"Create a project first.":"Add a subtask to the library first."));
-    container.replaceChildren(collapsibleList(list,entries.length,field==="projects"?"Projects":"Common subtasks",open ?? previous.size>0));
+    if (!entries.length) list.append(element("p",field==="projects"?"Create a project first.":"No common subtasks in this phase yet. Add one above.","empty"));
+    container.replaceChildren(list);
   }
-  $("button",form).disabled = !state.projects.length || !state.commonSubtasks.length;
+  $("button.primary",form).disabled = !state.projects.length || !entriesFor.subtasks.length;
+}
+function drawProjectList() {
+  const projectList = $("#project-list");
+  projectList.replaceChildren();
+  if (!state.projects.length) projectList.append(element("p","No projects yet.","empty"));
+  for (const project of state.projects) {
+    const card = element("div",undefined,"project-card");
+    const count = leafCount(state.subtasks.filter(step=>step.project===project.name));
+    const title = element("div",undefined,"project-title");
+    title.append(element("strong",project.name),element("small",count+" subtask"+(count===1?"":"s")+" in 3 phases"));
+    const head = element("div",undefined,"project-head");
+    head.append(title,button("Delete project",async()=>{
+      if (!window.confirm("Delete "+project.name+"? Existing assignments will stay in the tracker.")) return;
+      try {
+        await api("project/delete",{name:project.name});
+        await refresh();
+        $("#notice").textContent = "Project deleted.";
+      } catch(error) {
+        $("#notice").textContent = error.message;
+      }
+    }));
+    head.lastChild.classList.add("danger");
+    card.append(head,manageSubtasks(project.name));
+    projectList.append(card);
+  }
 }
 async function refresh() {
   const next = await api("state");
   if (!next.user || !Array.isArray(next.tasks)) throw new Error("Invalid server response. Deploy the updated Code.gs web app and refresh.");
-  for (const key of ["progress","users","subtasks","commonSubtasks","projects","updates","extras"]) {
+  for (const key of ["progress","users","subtasks","commonSubtasks","projects","updates","extras","history"]) {
     if (!Array.isArray(next[key])) next[key] = [];
   }
   state = next;
@@ -707,29 +1024,7 @@ async function refresh() {
   drawReports();
   if (!admin) drawExtras();
   renderCommonSubtasks();
-  const projectList = $("#project-list");
-  projectList.replaceChildren();
-  if (!state.projects.length) projectList.append(element("p","No projects yet.","empty"));
-  for (const project of state.projects) {
-    const card = element("div",undefined,"project-card");
-    const count = state.subtasks.filter(step=>step.project===project.name).length;
-    const title = element("div",undefined,"project-title");
-    title.append(element("strong",project.name),element("small",count+" subtask"+(count===1?"":"s")));
-    const head = element("div",undefined,"project-head");
-    head.append(title,button("Delete project",async()=>{
-      if (!window.confirm("Delete "+project.name+"? Existing assignments will stay in the tracker.")) return;
-      try {
-        await api("project/delete",{name:project.name});
-        await refresh();
-        $("#notice").textContent = "Project deleted.";
-      } catch(error) {
-        $("#notice").textContent = error.message;
-      }
-    }));
-    head.lastChild.classList.add("danger");
-    card.append(head,manageSubtasks(project.name));
-    projectList.append(card);
-  }
+  drawProjectList();
   table($("#member-list"),["Employee","User ID","Access","Manage"],state.users.map(user=>{
     const actions = element("div",undefined,"member-actions");
     actions.append(button("Edit assignments",()=>openAssignments(user)),button(user.active?"Disable":"Enable",async()=>{
@@ -937,7 +1232,7 @@ $("#batch-form").addEventListener("submit",async event=>{
   try {
     const drafts = [...selected.values()];
     const subtaskUpdates = drafts.flatMap(draft=>[...(draft.editedSteps || [])]
-      .map(id=>({draft,id,data:subtaskUpdate(draft.id,id,draft.steps[id])})));
+      .map(id=>({draft,id,data:subtaskUpdate(draft.id,id,draft.steps[id],false,draft.delay?.[id])})));
     const updates = drafts.filter(draft=>Object.keys(draft.activities).length).map(draft=>{
       const statuses = Object.keys(draft.activities);
       if (draft.projectStatusOnly) {
@@ -993,6 +1288,21 @@ $("#period").addEventListener("change",event=>{
   drawReports();
 });
 $("#print").addEventListener("click",()=>{ if ($("#report-date").reportValidity()) window.print(); });
+function showReportTab(tab) {
+  const progress = tab === "progress";
+  $("#progress-card").hidden = !progress;
+  $("#period-card").hidden = progress;
+  $("#rt-progress").setAttribute("aria-selected",String(progress));
+  $("#rt-period").setAttribute("aria-selected",String(!progress));
+  $("#csv").hidden = progress;
+  $("#print").hidden = progress;
+}
+$("#rt-progress").addEventListener("click",()=>showReportTab("progress"));
+$("#rt-period").addEventListener("click",()=>showReportTab("period"));
+for (const selector of ["#pg-project","#pg-employee","#pg-status"]) $(selector).addEventListener("change",drawProgressReport);
+$("#pg-view-project").addEventListener("click",()=>{ progressView = "project"; drawProgressReport(); });
+$("#pg-view-day").addEventListener("click",()=>{ progressView = "day"; drawProgressReport(); });
+showReportTab("progress");
 $("#new-member").addEventListener("click",()=>$("#member").showModal());
 function openAssignments(user) {
   if (state.assignmentVersion !== 2) { $("#notice").textContent = "Deploy the latest Code.gs, then refresh to manage assignments."; return; }
@@ -1047,8 +1357,12 @@ function subtaskTree(steps) {
 }
 /** Fills `body` with an indented checkbox tree. Leaves get class `leaf`; parents tick/untick their descendants. */
 function appendSubtaskChecks(body, steps, leafClass, isChecked, disabled, onLeaf) {
-  const rows = subtaskTree(steps), nodes = [];
+  const rows = PHASES.flatMap(phase=>{
+    const part = subtaskTree(steps.filter(step=>phaseOf(step)===phase));
+    return part.length ? [{heading:phase.label},...part] : [];
+  }), nodes = [];
   for (const row of rows) {
+    if (row.heading) { body.append(element("div",row.heading,"phase-heading")); continue; }
     const label = element("label",undefined,"task-choice");
     label.style.marginLeft = (row.depth*22)+"px";
     const input = element("input");
@@ -1235,12 +1549,13 @@ for (const form of $$("form[data-action]")) {
         : form.dataset.action === "assignments/update"
           ? managedAssignmentData(fields)
         : form.dataset.action === "common-subtask/apply"
-          ? {projects:fields.getAll("projects"),subtasks:fields.getAll("subtasks")}
+          ? {projects:fields.getAll("projects"),subtasks:fields.getAll("subtasks"),phase:fields.get("phase")}
           : Object.fromEntries(fields);
       const result = await api(form.dataset.action,data);
       if (form.dataset.action === "task") $("#notice").textContent = (result.added || result.updated) ? "New assignments: "+(result.added || 0)+". Open assignments given additional subtasks: "+(result.updated || 0)+"." : "No changes: the selected work is already assigned.";
       if (form.dataset.action === "assignments/update") $("#notice").textContent = "Assignments updated. This employee will see only their selected projects and subtasks after refreshing.";
       if (form.dataset.action === "extra/add") $("#notice").textContent = "Extra work added.";
+      if (form.dataset.action === "common-subtask") $("#notice").textContent = "Added "+result.added+" to the library"+(result.skipped ? " ("+result.skipped+" already there)" : "")+".";
       if (form.dataset.action === "common-subtask/apply") $("#notice").textContent = result.added ? "Subtasks added: "+result.added : "The selected projects already have these subtasks.";
       form.closest("dialog")?.close();
       form.reset();
