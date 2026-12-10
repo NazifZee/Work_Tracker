@@ -613,6 +613,16 @@ function fmtDay(value) {
   return isNaN(date) ? value : date.toLocaleDateString("en-GB",{day:"2-digit",month:"short"});
 }
 function dayDiff(from, to) { return Math.round((Date.parse(to+"T00:00:00Z")-Date.parse(from+"T00:00:00Z"))/864e5); }
+/* Subtasks saved before dates were tracked have no Started/Done of their own: use the task's dates, then the last update. */
+function fillStepDates(step) {
+  const task = state.tasks.find(item=>item.id===step.task_id) || {};
+  const day = value=>value ? String(value).slice(0,10) : "";
+  const updated = day(step.updated);
+  if (!step.started && step.status !== "Pending") step.started = day(task.started) || updated || step.assigned;
+  if (!step.completed && step.status === "Done") step.completed = day(task.completed) || updated;
+  if (step.completed && !step.started) step.started = step.completed;
+  return step;
+}
 function stepTiming(step) {
   if (!step.due) return null;
   if (step.completed) {
@@ -712,6 +722,7 @@ function drawProgressReport() {
   $("#pg-view-day").setAttribute("aria-pressed",String(progressView==="day"));
   if (!admin && progressView === "day") return progressDayView(body);
   const project = $("#pg-project").value, person = admin ? $("#pg-employee").value : "", show = $("#pg-status").value;
+  state.progress.forEach(fillStepDates);
   const mine = state.progress.filter(step=>(!project || step.project===project) && (!person || step.user_id===person));
   const byProject = new Map();
   for (const step of mine) { if (!byProject.has(step.project)) byProject.set(step.project,[]); byProject.get(step.project).push(step); }
@@ -1025,7 +1036,31 @@ async function refresh() {
   if (!admin) drawExtras();
   renderCommonSubtasks();
   drawProjectList();
-  table($("#member-list"),["Employee","User ID","Access","Manage"],state.users.map(user=>{
+  drawMembers();
+}
+/* Employee team (Artist / Developer) is saved in the Users sheet. */
+function teamOf(userId) { return state.users.find(user=>user.id===userId)?.team || ""; }
+function drawMembers() {
+  const holder = $("#member-list");
+  holder.replaceChildren();
+  if (!state.users.length) return holder.append(element("p","Add an employee to start assigning tasks.","empty"));
+  const groups = [{key:"Art",title:"Art team",tag:"Artists"},{key:"Development",title:"Development team",tag:"Developers"},{key:"",title:"No team yet",tag:"Choose Artist or Developer"}];
+  for (const group of groups) {
+    const members = state.users.filter(user=>teamOf(user.id)===group.key);
+    if (!members.length) continue;
+    const bar = element("div",undefined,"phase-bar");
+    bar.append(element("strong",group.title),element("span",group.tag,"pill"),element("span",members.length+" employee"+(members.length===1 ? "" : "s"),"pill"));
+    const box = element("div",undefined,"stack");
+    box.append(bar);
+    const rows = members.map(user=>{
+    const teamSelect = element("select");
+    teamSelect.setAttribute("aria-label","Team for "+user.name);
+    teamSelect.append(new Option("Choose team",""),new Option("Artist","Art"),new Option("Developer","Development"));
+    teamSelect.value = teamOf(user.id);
+    teamSelect.addEventListener("change",async()=>{
+      try { await api("member/team",{id:user.id,team:teamSelect.value}); await refresh(); }
+      catch(error) { $("#notice").textContent=error.message; teamSelect.value = teamOf(user.id); }
+    });
     const actions = element("div",undefined,"member-actions");
     actions.append(button("Edit assignments",()=>openAssignments(user)),button(user.active?"Disable":"Enable",async()=>{
       try { await api("access",{id:user.id,active:!user.active}); await refresh(); }
@@ -1038,8 +1073,13 @@ async function refresh() {
         $("#notice").textContent = "Employee deleted.";
       } catch(error) { $("#notice").textContent=error.message; }
     }));
-    return [user.name,user.id,user.active?"Active":"Disabled",actions];
-  }),"Add an employee to start assigning tasks.");
+    return [user.name,user.id,teamSelect,user.active?"Active":"Disabled",actions];
+    });
+    const holderTable = element("div");
+    table(holderTable,["Employee","User ID","Team","Access","Manage"],rows,"");
+    box.append(holderTable);
+    holder.append(box);
+  }
 }
 for (const control of $$("[data-view]")) control.addEventListener("click",()=>{
   show(control.dataset.view);
@@ -1309,7 +1349,7 @@ function openAssignments(user) {
   const dialog = $("#manage-assignments");
   $(".form-error",dialog)?.remove();
   $('input[name="user_id"]',dialog).value = user.id;
-  $("#manage-assignments-title").textContent = "Assignments — "+user.name+" ("+user.id+")";
+  $("#manage-assignments-title").textContent = "Assignments — "+user.name+" ("+user.id+")"+(teamOf(user.id) ? " · "+(teamOf(user.id)==="Art" ? "Artist" : "Developer") : "");
   const entries = state.assignmentTasks.filter(task=>task.user_id===user.id);
   const projects = new Set(entries.map(task=>task.project));
   const options = entries.concat(state.projects.filter(project=>!projects.has(project.name)).map(project=>({project:project.name,removed:true,subtasks:[]})));
@@ -1327,7 +1367,9 @@ function openAssignments(user) {
     enabled.checked = !entry.removed;
     label.append(enabled,element("span",entry.project+(entry.round ? " · Round "+entry.round+" · "+entry.status : " · New assignment")));
     legend.append(label); group.append(legend);
-    const steps = state.subtasks.filter(step=>step.project===entry.project);
+    const team = teamOf(user.id);
+    const steps = state.subtasks.filter(step=>step.project===entry.project &&
+      (!team || step.phase==="R&D" || step.phase===team || entry.subtasks.includes(String(step.id))));
     const body = element("div",undefined,"subtask-body stack");
     const leafCount = appendSubtaskChecks(body,steps,"managed-subtask",step=>entry.subtasks.includes(String(step.id)),!enabled.checked);
     if (!steps.length) body.append(element("p","No subtasks defined for this project."));

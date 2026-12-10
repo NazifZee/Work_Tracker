@@ -16,7 +16,7 @@ const STATUSES = ["Pending", "In progress", "Done", "Delayed"];
 const ATTENDANCE_TYPES = ["Off", "First half", "Second half", "Half day", "Permission", "Work from home"];
 const H = {
   Attendance: ["Date", "Day", "UserID", "Name", "Status", "Notes", "RecordID", "Hours"],
-  Users: ["UserID", "Name", "Role", "Active", "SheetName", "Created"],
+  Users: ["UserID", "Name", "Role", "Active", "SheetName", "Created", "Team"],
   Config: ["Setting", "Value"],
   // Type = Project | Subtask | Common; Parent = ID of the parent subtask (blank = top level);
   // Phase = R&D | Art | Development (blank = Development); Est = estimated working days (blank = none)
@@ -29,6 +29,7 @@ const PHASES = ["R&D", "Art", "Development"];
 const DELAY_REASONS = ["Waiting on feedback or approval", "Waiting on assets or files", "Scope or concept change", "Technical issue", "Not enough people or time", "Underestimated the work", "Other"];
 const TASK_H = ["Type", "ID", "Project", "Subtask", "Assigned", "Due", "Status", "Started", "Completed", "Updated", "Notes", "TaskID", "AssignedSubtasks", "Removed", "DelayReason", "DelayNote"];
 const ensured_ = {};
+function team_(v) { return v === "Art" || v === "Development" ? v : ""; }
 function hasEst_(v) { return v !== undefined && v !== null && String(v) !== ""; }
 function phase_(v) { return PHASES.indexOf(v) >= 0 ? v : "Development"; }
 /** adds any missing column headers to an existing tab (older sheets get the new columns automatically) */
@@ -451,8 +452,13 @@ function handle_(action, d, token) {
       if (read_(usersSh).some(function (r) { return lc_(r.UserID) === id; })) return fail_("That user ID already exists.", 409);
       const tab = tabName_(name, id);
       sheet_(tab, TASK_H);                       // <- the employee's own sheet tab
-      append_(usersSh, H.Users, { UserID: id, Name: name, Role: "employee", Active: "1", SheetName: tab, Created: today });
+      append_(usersSh, H.Users, { UserID: id, Name: name, Role: "employee", Active: "1", SheetName: tab, Created: today, Team: team_(d.team) });
       return ok_();
+    }
+    case "member/team": {
+      const u = read_(usersSh).filter(function (r) { return r.UserID === clean_(d.id, 80) && r.Role === "employee" && Number(r.Active) >= 0; })[0];
+      if (!u) return fail_("Employee unavailable.", 404);
+      u.Team = team_(d.team); put_(usersSh, H.Users, u); return ok_();
     }
     case "member/delete": case "access": {
       const id = clean_(d.id, 80);
@@ -722,7 +728,7 @@ function state_(me, today) {
     .sort(function (a, b) { return b.date.localeCompare(a.date); });
   if (admin) {
     out.users = users.filter(function (u) { return u.Role === "employee" && Number(u.Active) >= 0; })
-      .map(function (u) { return { id: u.UserID, name: u.Name, active: Number(u.Active) }; }).sort(byName("name"));
+      .map(function (u) { return { id: u.UserID, name: u.Name, active: Number(u.Active), team: team_(u.Team) }; }).sort(byName("name"));
     out.subtasks = subtasks.map(function (s) { return { id: Number(s.SubtaskID), project: s.Project, name: s.Name, parent: s.Parent ? Number(s.Parent) : 0, phase: s.Phase, est: hasEst_(s.Est) ? Number(s.Est) : null }; });
     out.commonSubtasks = pl.filter(function (r) { return r.Type === "Common"; }).map(function (r) { return { name: r.Subtask, phase: phase_(r.Phase) }; }).sort(byName("name"));
     out.projects = pl.filter(function (r) { return r.Type === "Project" && lc_(r.Project) !== "others"; }).map(function (r) { return { name: r.Project }; }).sort(byName("name"));
