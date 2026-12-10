@@ -487,3 +487,8 @@ footer{justify-content:flex-end;margin-top:4px}
 .rp-day h3{font-size:14px;margin:0 0 6px}
 .rp-day .rp-note{grid-template-columns:54px 92px minmax(0,1fr)}
 @media (max-width:600px){.rp-note{grid-template-columns:1fr;gap:2px}}
+
+.chips .chip{gap:8px;line-height:26px;padding:0 4px 0 12px;font-size:13px}
+.chips .chip:not(:has(.remove-team)){padding-right:12px}
+.remove-team{min-height:0;height:20px;padding:0 8px;margin:0;border-radius:2em;font-size:11px;color:var(--bad);border-color:var(--bad);background:transparent;box-shadow:none}
+.remove-team:hover{background:var(--bad-soft)}

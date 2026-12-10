@@ -1066,8 +1066,8 @@ function manageTeams() {
     const chip = element("span",undefined,"chip");
     chip.append(label);
     if (custom) {
-      const remove = element("button","×","chip-remove");
-      remove.type = "button"; remove.title = "Remove team "+label; remove.style.position = "static"; remove.style.transform = "none";
+      const remove = element("button","Remove","remove-team");
+      remove.type = "button"; remove.title = "Remove team "+label;
       remove.addEventListener("click",async()=>{
         if (!window.confirm("Remove team "+label+"? Its employees move to No team yet.")) return;
         try { await api("team/delete",{name:key}); await refresh(); }
@@ -1077,7 +1077,7 @@ function manageTeams() {
     }
     chips.append(chip);
   }
-  box.append(chips);
+  box.append(chips,element("p","Teams you add can be removed with Remove. Art, Development and R&D are built in and stay.","hint"));
   return box;
 }
 function teamOf(userId) { return state.users.find(user=>user.id===userId)?.team || ""; }
