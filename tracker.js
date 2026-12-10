@@ -738,7 +738,11 @@ function drawProgressReport() {
     const people = new Set(steps.map(step=>step.user_id)).size;
     const since = steps.map(step=>step.assigned).filter(Boolean).sort()[0];
     const head = element("div");
+    const began = steps.map(step=>step.started).filter(Boolean).sort()[0];
+    const finished = info.text === "Completed" ? steps.map(step=>step.completed).filter(Boolean).sort().pop() : "";
     head.append(element("strong",name),element("span",info.text,"chip "+info.cls),element("span","Assigned "+fmtDay(since),"rp-meta"));
+    if (began) head.append(element("span","Started "+fmtDay(began),"rp-meta"));
+    if (finished) head.append(element("span","Done "+fmtDay(finished),"rp-meta"));
     cards.push(reportSection("p|"+name,head,()=>{
       const inner = element("div",undefined,"stack");
       const tiles = element("div",undefined,"stats rp-tiles");
@@ -1081,6 +1085,7 @@ function manageTeams() {
   return box;
 }
 function teamOf(userId) { return state.users.find(user=>user.id===userId)?.team || ""; }
+const teamClosed = new Set();   // team groups the admin has folded
 function drawMembers() {
   const holder = $("#member-list");
   holder.replaceChildren();
@@ -1092,8 +1097,13 @@ function drawMembers() {
     if (!members.length) continue;
     const bar = element("div",undefined,"phase-bar");
     bar.append(element("strong",group.title),element("span",group.tag,"pill"),element("span",members.length+" employee"+(members.length===1 ? "" : "s"),"pill"));
+    const closed = teamClosed.has(group.key);
+    bar.setAttribute("aria-expanded",String(!closed));
+    bar.append(element("span",closed ? "▸" : "▾","chev"));
+    accordion(bar,()=>{ if (closed) teamClosed.delete(group.key); else teamClosed.add(group.key); drawMembers(); });
     const box = element("div",undefined,"stack");
     box.append(bar);
+    if (closed) { holder.append(box); continue; }
     const rows = members.map(user=>{
     const teamSelect = element("select");
     teamSelect.setAttribute("aria-label","Team for "+user.name);
