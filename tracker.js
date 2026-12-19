@@ -42,10 +42,10 @@ function show(view) {
   if (view === "attendance" && state?.user.role !== "admin") return;
   if (view !== "attendance") attendanceRequest++;
   current = view;
-  for (const pane of ["login","tasks","projects","people","reports","attendance"]) $("#" + pane).hidden = view !== pane;
+  for (const pane of ["login","tasks","overview","projects","people","reports","attendance"]) $("#" + pane).hidden = view !== pane;
   $("#nav").hidden = $("#profile").hidden = $("#reload").hidden = view === "login";
   $("#today").textContent = state?.today ?? "";
-  $("#location").textContent = {login:"Sign in",tasks:"Tasks",projects:"Projects",people:"Team access",reports:"Reports",attendance:"Attendance"}[view];
+  $("#location").textContent = {login:"Sign in",tasks:"Tasks",projects:"Projects",people:"Team access",reports:"Reports",attendance:"Attendance",overview:"Overview"}[view];
   for (const button of $$("[data-view]")) {
     if (button.dataset.view === view) button.setAttribute("aria-current","page");
     else button.removeAttribute("aria-current");
@@ -1034,9 +1034,10 @@ async function refresh() {
   setOptions("#employee-filter",state.users.map(user=>[user.id,user.name+" ("+user.id+")"]));
   for (const id of selected.keys()) if (!state.tasks.some(task=>task.id===id)) selected.delete(id);
   drawBatch();
-  show(current === "login" || (!admin && ["people","projects","attendance"].includes(current)) ? "tasks" : current);
+  show(current === "login" || (!admin && ["people","projects","attendance","overview"].includes(current)) ? "tasks" : current);
   drawTasks();
   drawReports();
+  window.drawOverview?.();
   if (!admin) drawExtras();
   renderCommonSubtasks();
   drawProjectList();

@@ -32,8 +32,10 @@
 })();
 </script>
 <link rel="stylesheet" href="tracker.css">
+<link rel="stylesheet" href="overview.css">
 <script src="config.js"></script>
 <script src="tracker.js" defer></script>
+<script src="overview.js" defer></script>
 </head>
 <body>
 <div class="shell">
@@ -41,6 +43,7 @@
   <div class="brand"><span class="logo"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg></span><div>Teamwork<small>WORK TRACKER</small></div></div>
   <nav id="nav" hidden>
     <button data-view="tasks"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11"/><path d="m3.5 6 1.5 1.5L7 5M3.5 12l1.5 1.5L7 11M3.5 18l1.5 1.5L7 17"/></svg>Tasks</button>
+    <button data-view="overview" data-admin hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4" width="7" height="7" rx="1.5"/><rect x="13.5" y="4" width="7" height="7" rx="1.5"/><rect x="3.5" y="14" width="7" height="6" rx="1.5"/><rect x="13.5" y="14" width="7" height="6" rx="1.5"/></svg>Overview</button>
     <button data-view="projects" data-admin><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>Projects</button><button data-view="people" data-admin><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.7a3.5 3.5 0 0 1 0 6.6M18 14a6.5 6.5 0 0 1 3.5 6"/></svg>Team access</button>
     <button data-view="attendance" data-admin hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M8 3v4M16 3v4M3.5 10h17"/></svg>Attendance</button>
     <button data-view="reports"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>Reports</button>
@@ -83,6 +86,26 @@
       <div id="task-suggestions"><h2>Unfinished tasks</h2><p>Review pending, in-progress, and delayed work from earlier dates.</p><div id="suggestion-list"></div></div>
       
     </div>
+  </section>
+  <section id="overview" hidden>
+ <header class="ov-header"><div class="wrap ovtop">
+  <div><h1>Team overview</h1><p id="ov-finding">Loading…</p></div>
+  <div class="actions"><small id="ov-stamp"></small><button class="btn" id="ov-copy" type="button">Copy weekly summary</button><button class="btn primary" id="ov-refresh" type="button">Refresh</button></div>
+ </div></header>
+ <div class="bar"><div class="wrap">
+  <nav class="links" aria-label="Overview sections"><a href="#ov-projects">Projects</a><a href="#ov-people">People</a><a href="#ov-attention">Needs a look</a><a href="#ov-week">Last 7 days</a></nav>
+  <div class="ovfilters"><select id="ov-team" aria-label="Team"><option value="">All teams</option></select><select id="ov-project" aria-label="Project"><option value="">All projects</option></select><input id="ov-search" type="search" placeholder="Find a person" aria-label="Find a person"></div>
+ </div></div>
+ <div class="wrap">
+  <div id="ov-msg" role="alert"></div>
+  <div class="figs" id="ov-figs"></div>
+  <section id="ov-projects"><div class="head"><h2>Projects running in parallel</h2><p>Each bar runs from when work was assigned to the last subtask's due date. The filled part is subtasks done. Click a project to see who is on it.</p></div><div id="ov-timeline"></div>
+   <div class="legend"><span style="--c:var(--accent)">On track</span><span style="--c:var(--warn)">Delayed or no recent update</span><span style="--c:var(--bad)">Past due</span><span style="--c:var(--ok)">Finished this week</span></div></section>
+  <section id="ov-people"><div class="head"><h2>Who is working on what</h2><p>Open subtasks for each person, in progress first, then by due date.</p></div><div class="people" id="ov-cards"></div></section>
+  <section id="ov-attention"><div class="head"><h2>Needs a look</h2><p>Past due, marked delayed, or in progress with no update for 3 working days or more.</p></div><div id="ov-issues"></div></section>
+  <section id="ov-week"><div class="head"><h2>Last 7 days</h2><p>What was finished and what people wrote in their updates.</p></div><div class="two"><div><h3>Finished</h3><div id="ov-finished"></div></div><div><h3>Updates and extra work</h3><div id="ov-updates"></div></div></div></section>
+  <p class="note">Read-only view. It uses the same data as the Tasks screen and never saves anything.</p>
+ </div>
   </section>
   <section id="projects" hidden>
     <div class="intro"><h1>Projects</h1><p>Manage projects and their subtask templates.</p></div>
