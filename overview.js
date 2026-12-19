@@ -111,7 +111,7 @@ function timeline(m) {
     const byP = pr.people.map(u => '<div><h3>' + esc(u.name) + '</h3><ul class="steps">' + pr.items.filter(p => p.user_id === u.id)
       .map(p => "<li><span>" + esc(p.name) + "</span>" + chip(p) + (p.done ? "" : '<span class="due' + (p.overdue ? " late" : "") + '">' + esc(dueTxt(p.due, m.today)) + "</span>") + "</li>").join("") + "</ul></div>").join("");
     return '<details class="row"><summary><div class="lab"><b>' + esc(pr.name) + "</b><small>" + esc(sub) + '</small></div><div class="track">' + grid +
-      '<div class="gantt ' + pr.state + '" style="left:' + l + "%;width:" + w + '%"><i style="width:' + pr.pct + '%"></i><em>' + pr.pct + "% · " + pr.people.map(u => esc(initials(u.name))).join(" ") + "</em></div></div></summary>" +
+      '<div class="gantt ' + pr.state + '" style="' + (pr.state === "ok" && window.projectSwatch ? "--c:var(--p" + window.projectSwatch(pr.name).slot + ");" : "") + 'left:' + l + "%;width:" + w + '%"><i style="width:' + pr.pct + '%"></i><em>' + pr.pct + "% · " + pr.people.map(u => esc(initials(u.name))).join(" ") + "</em></div></div></summary>" +
       '<div class="inside">' + byP + "</div></details>";
   }).join("");
   return '<div class="tl">' + scale + rows + "</div>";

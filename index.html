@@ -12,13 +12,13 @@
   let theme;
   try { theme = localStorage.getItem(key); } catch {}
   if (theme !== "light" && theme !== "dark") {
-    theme = "dark";
+    theme = "light";
   }
   root.dataset.theme = theme;
   document.addEventListener("DOMContentLoaded", () => {
     const control = document.getElementById("theme-toggle");
     function update() {
-      control.textContent = theme === "dark" ? "Dark" : "Light";
+      control.textContent = theme === "dark" ? "Light mode" : "Dark mode";
       control.setAttribute("aria-pressed", String(theme === "dark"));
     }
     update();
@@ -32,9 +32,12 @@
 })();
 </script>
 <link rel="stylesheet" href="tracker.css">
+<link rel="stylesheet" href="theme.css">
+<link rel="stylesheet" href="dashboard.css">
 <link rel="stylesheet" href="overview.css">
 <script src="config.js"></script>
 <script src="tracker.js" defer></script>
+<script src="dashboard.js" defer></script>
 <script src="overview.js" defer></script>
 </head>
 <body>
@@ -42,8 +45,9 @@
 <aside>
   <div class="brand"><span class="logo"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg></span><div>Teamwork<small>WORK TRACKER</small></div></div>
   <nav id="nav" hidden>
+    <button data-view="dashboard" data-admin hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="9" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="5" rx="1.5"/><rect x="13.5" y="11.5" width="7" height="9" rx="1.5"/><rect x="3.5" y="15.5" width="7" height="5" rx="1.5"/></svg>Dashboard</button>
     <button data-view="tasks"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11"/><path d="m3.5 6 1.5 1.5L7 5M3.5 12l1.5 1.5L7 11M3.5 18l1.5 1.5L7 17"/></svg>Tasks</button>
-    <button data-view="overview" data-admin hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4" width="7" height="7" rx="1.5"/><rect x="13.5" y="4" width="7" height="7" rx="1.5"/><rect x="3.5" y="14" width="7" height="6" rx="1.5"/><rect x="13.5" y="14" width="7" height="6" rx="1.5"/></svg>Overview</button>
+    <button data-view="overview" data-admin hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h9M7 12h11M5 18h8"/></svg>Overview</button>
     <button data-view="projects" data-admin><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>Projects</button><button data-view="people" data-admin><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.7a3.5 3.5 0 0 1 0 6.6M18 14a6.5 6.5 0 0 1 3.5 6"/></svg>Team access</button>
     <button data-view="attendance" data-admin hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M8 3v4M16 3v4M3.5 10h17"/></svg>Attendance</button>
     <button data-view="reports"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>Reports</button>
@@ -51,7 +55,7 @@
   <div id="profile" hidden><strong id="identity"></strong><small id="role"></small><button id="password-button">Change password</button><button id="logout">Sign out</button></div>
 </aside>
 <main>
-  <div class="top"><span>Workspace <b>/</b> <span id="location">Sign in</span></span><div class="top-actions"><span id="today"></span><button type="button" id="reload" hidden>↻ Refresh</button><button type="button" id="theme-toggle" aria-label="Dark mode" aria-pressed="false">Light</button></div></div>
+  <div class="top"><span>Workspace <b>/</b> <span id="location">Sign in</span></span><div class="top-actions"><span id="today"></span><button type="button" id="reload" hidden><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v5h-5"/></svg>Refresh</button><button type="button" id="theme-toggle" aria-label="Dark mode" aria-pressed="false">Light</button></div></div>
   <div id="notice" role="status"></div>
   <section id="login">
     <div class="intro"><span class="eyebrow">TEAM WORKSPACE</span><h1>Keep work moving.</h1><p>Sign in to view assignments, update progress, and export reports.</p><div class="hero-points"><span>Task tracking</span><span>Attendance</span><span>Reports</span></div></div>
@@ -85,6 +89,34 @@
       <form id="batch-form" class="stack" hidden><h2>Selected task updates</h2><div id="batch-fields" class="stack"></div><button class="primary">Save selected updates</button><div id="batch-feedback" class="form-error" role="alert"></div></form>
       <div id="task-suggestions"><h2>Unfinished tasks</h2><p>Review pending, in-progress, and delayed work from earlier dates.</p><div id="suggestion-list"></div></div>
       
+    </div>
+  </section>
+  <section id="dashboard" hidden>
+    <div class="db-head">
+      <h1>Dashboard</h1>
+      <div class="db-tools">
+        <small id="db-stamp"></small>
+        <label>Team<select id="db-team" aria-label="Team"><option value="">All teams</option></select></label>
+        <label>Project<select id="db-project" aria-label="Project"><option value="">All projects</option></select></label>
+      </div>
+    </div>
+    <div class="db-strip"><div id="db-kpis"></div><p id="db-sub">Loading…</p></div>
+    <div class="db-grid">
+      <div class="db-main span-8">
+        <div class="db-planner"><header><h2>Planner</h2><small>Filled part is done. Click a row for its subtasks.</small></header><div id="db-progress"></div></div>
+        <div class="db-pair">
+          <div class="db-block"><h2>Status mix</h2><div id="db-mix"></div></div>
+          <div class="db-block"><h2>Completed per week</h2><div id="db-trend"></div></div>
+        </div>
+        <div class="db-pair">
+          <div class="db-block"><h2>Away today</h2><div id="db-attendance"></div></div>
+          <div class="db-block"><h2>Latest notes</h2><div id="db-activity"></div></div>
+        </div>
+      </div>
+      <div class="db-side span-4">
+        <div class="db-block"><h2>Needs a decision</h2><div id="db-deadlines"></div></div>
+        <div class="db-block"><h2>Workload</h2><div id="db-load"></div></div>
+      </div>
     </div>
   </section>
   <section id="overview" hidden>

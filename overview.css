@@ -1,5 +1,5 @@
 /* Overview (manager view). Ported from the PXE Manager.html; every rule is scoped to #overview. */
-#overview{--font:inherit;--bg:light-dark(#ffffff,#0d1117);--raised:light-dark(#f6f8fa,#161b22);--hover:light-dark(#eef1f4,#1c2128);--line:light-dark(#d0d7de,#30363d);--strong:light-dark(#afb8c1,#484f58);--ink:light-dark(#1f2328,#e6edf3);--muted:light-dark(#59636e,#8b949e);--accent:light-dark(#0969da,#2f81f7);--accent-soft:light-dark(#ddf4ff,rgba(56,139,253,.18));--ok:light-dark(#1a7f37,#3fb950);--ok-soft:light-dark(#dafbe1,rgba(46,160,67,.18));--warn:light-dark(#9a6700,#d29922);--warn-soft:light-dark(#fff8c5,rgba(187,128,9,.2));--bad:light-dark(#cf222e,#f85149);--bad-soft:light-dark(#ffebe9,rgba(248,81,73,.18));--r:6px;padding-bottom:20px}
+#overview{--ink:var(--text);--strong:var(--line-strong);--accent-soft:var(--info-soft);--r:var(--radius);padding-bottom:20px}
 #overview[hidden]{display:none}
 #overview *{box-sizing:border-box}
 #overview section{padding-block:28px 8px}
@@ -120,3 +120,24 @@
 #overview .ovstack td:empty{display:none}
 }
 @media(prefers-reduced-motion:reduce){}
+
+/* Fit the app shell and swatch deck */
+#overview .ov-header{background:none;border:0}
+#overview .wrap{max-width:none;padding-inline:0}
+#overview .ovtop{padding-block:26px 12px;align-items:end}
+#overview .ovtop p{color:var(--muted)}
+#overview .bar{position:static;background:none;border:0}
+#overview .bar .wrap{padding-block:6px 4px;gap:10px 20px}
+#overview .ovfilters{display:flex;flex-wrap:wrap;gap:8px}
+#overview .ovfilters select,#overview .ovfilters input{width:auto;min-width:160px}
+#overview .links a{color:var(--muted);font-weight:600;border-radius:var(--radius)}
+#overview .links a:hover{color:var(--text);background:var(--hover)}
+#overview .btn{min-height:var(--tap);font-size:13px}
+#overview .btn.primary{background:var(--btn);border-color:var(--btn);color:var(--btn-text)}
+#overview .figs{background:var(--panel);border:1px solid var(--line);border-radius:var(--card-r);box-shadow:var(--shadow)}
+#overview .tl,#overview .ovcard{background:var(--panel);border-radius:var(--card-r)}
+#overview .gantt{--c:var(--accent);background:color-mix(in srgb,var(--c) 16%,var(--panel));border-color:var(--c);border-radius:4px}
+#overview .gantt i{background:var(--c);opacity:.9}
+#overview .gantt.risk{--c:var(--s-delayed)}#overview .gantt.late{--c:var(--s-late)}#overview .gantt.done{--c:var(--s-done)}
+#overview .gantt em{color:var(--text)}
+#overview .chip.prog{color:var(--text);border:0;background:color-mix(in srgb,var(--s-progress) 14%,var(--panel))}
