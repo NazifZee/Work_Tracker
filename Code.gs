@@ -484,6 +484,33 @@ function handle_(action, d, token) {
       read_(usersSh).forEach(function (r) { if (r.Team === name) { r.Team = ""; put_(usersSh, H.Users, r); } });
       return ok_();
     }
+    case "member/close": {
+      // Admin: mark every open task and assigned subtask of one employee Done (e.g. when they leave).
+      const u = read_(usersSh).filter(function (r) { return r.UserID === clean_(d.id, 80) && r.Role === "employee" && Number(r.Active) >= 0; })[0];
+      if (!u) return fail_("Employee unavailable.", 404);
+      const tab = ss_().getSheetByName(u.SheetName);
+      if (!tab) return ok_({ closed: 0 });
+      const pl = read_(sheet_(PL, H[PL])).filter(function (r) { return r.Type === "Subtask"; });
+      const hasKids = {}; pl.forEach(function (r) { if (r.Parent) hasKids[r.Parent] = true; });
+      const leaves = pl.filter(function (r) { return !hasKids[r.ID]; });
+      const rows = read_(tab), logSh = sheet_("UpdateLog", H.UpdateLog);
+      let closed = 0;
+      rows.filter(function (r) { return r.Type === "Task" && r.Removed !== "1"; }).forEach(function (t) {
+        leaves.forEach(function (s) {
+          if (lc_(s.Project) !== lc_(t.Project) || !assignedSubtask_(t, s.ID)) return;
+          const prev = rows.filter(function (r) { return r.Type === "Subtask" && subKey_(rows, r) === s.ID + "|" + t.ID; })[0];
+          if (prev && prev.Status === "Done") return;
+          const rec = { Type: "Subtask", ID: s.ID, Project: s.Project, Subtask: s.Subtask, Assigned: t.Assigned, Due: (prev && prev.Due) || "", Status: "Done", Updated: today,
+            Started: (prev && prev.Started) || today, Completed: today, Notes: (prev && prev.Notes) || "", TaskID: t.ID,
+            DelayReason: (prev && prev.DelayReason) || "", DelayNote: (prev && prev.DelayNote) || "" };
+          if (prev) { rec._row = prev._row; put_(tab, TASK_H, rec); } else append_(tab, TASK_H, rec);
+          append_(logSh, H.UpdateLog, { Date: today, UserID: u.UserID, TaskID: t.ID, Status: "Note", CurrentWork: "Closed by admin", SubtaskID: s.ID, Kind: "Finished" });
+          closed++;
+        });
+        if (t.Status !== "Done") { t.Status = "Done"; t.Started = t.Started || today; t.Completed = t.Completed || today; t.Updated = today; put_(tab, TASK_H, t); }
+      });
+      return ok_({ closed: closed });
+    }
     case "member/delete": case "access": {
       const id = clean_(d.id, 80);
       const u = read_(usersSh).filter(function (r) { return r.UserID === id && r.Role === "employee" && Number(r.Active) >= 0; })[0];

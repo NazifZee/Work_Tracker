@@ -1118,6 +1118,13 @@ function drawMembers() {
     actions.append(button("Edit assignments",()=>openAssignments(user)),button(user.active?"Disable":"Enable",async()=>{
       try { await api("access",{id:user.id,active:!user.active}); await refresh(); }
       catch(error) { $("#notice").textContent=error.message; }
+    }),button("Close open tasks",async()=>{
+      if (!window.confirm("Mark ALL open tasks and subtasks of "+user.name+" as Done? This cannot be bulk-undone.")) return;
+      try {
+        const r = await api("member/close",{id:user.id});
+        await refresh();
+        $("#notice").textContent = "Closed "+(r?.closed ?? 0)+" subtask"+(r?.closed===1?"":"s")+" for "+user.name+".";
+      } catch(error) { $("#notice").textContent=error.message; }
     }),button("Delete",async()=>{
       if (!window.confirm("Delete access for "+user.name+" ("+user.id+")? Their task history will be kept.")) return;
       try {
