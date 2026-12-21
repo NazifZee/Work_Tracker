@@ -16,7 +16,7 @@ const STATUSES = ["Pending", "In progress", "Done", "Delayed"];
 const ATTENDANCE_TYPES = ["Off", "First half", "Second half", "Half day", "Permission", "Work from home"];
 const H = {
   Attendance: ["Date", "Day", "UserID", "Name", "Status", "Notes", "RecordID", "Hours"],
-  Users: ["UserID", "Name", "Role", "Active", "SheetName", "Created", "Team", "Level"],
+  Users: ["UserID", "Name", "Role", "Active", "SheetName", "Created", "Team", "Level", "Mentor"],   // Mentor = UserID of the employee who trains this intern
   Config: ["Setting", "Value"],
   // Type = Project | Subtask | Common; Parent = ID of the parent subtask (blank = top level);
   // Phase = R&D | Art | Development (blank = Development); Est = estimated working days (blank = none)
@@ -44,6 +44,13 @@ function saveTeams_(list) {
 }
 function knownTeam_(t) { return !t || ["Art", "Development", "R&D"].indexOf(t) >= 0 || customTeams_().indexOf(t) >= 0; }
 function level_(v) { return v === "Intern" ? "Intern" : ""; }   // "" = employee
+/** a valid mentor = an active employee who is not an intern; "" = none; null = not valid */
+function mentorId_(users, v) {
+  const id = clean_(v, 80);
+  if (!id) return "";
+  const m = users.filter(function (r) { return r.UserID === id && r.Role === "employee" && r.Active === "1" && level_(r.Level) !== "Intern"; })[0];
+  return m ? m.UserID : null;
+}
 function hasEst_(v) { return v !== undefined && v !== null && String(v) !== ""; }
 function phase_(v) { return PHASES.indexOf(v) >= 0 ? v : "Development"; }
 /** adds any missing column headers to an existing tab (older sheets get the new columns automatically) */
@@ -383,6 +390,24 @@ function handle_(action, d, token) {
     return ok_();
   }
 
+  if (action === "daily/add" || action === "daily/delete") {
+    // the admin can set a daily task for any intern; an employee only for the interns they mentor
+    const u = read_(sheet_("Users", H.Users)).filter(function (r) { return r.UserID === clean_(d.user_id, 80) && r.Role === "employee" && Number(r.Active) >= 0; })[0];
+    if (!u || (!admin && (u.Mentor !== me.id || level_(u.Level) !== "Intern"))) return fail_("Employee unavailable.", 404);
+    const sh = userSheet_(u);
+    if (action === "daily/delete") {
+      const t = read_(sh).filter(function (r) { return r.Type === "Daily" && r.ID === String(Number(d.id)) && r.Removed !== "1"; })[0];
+      if (!t) return fail_("Daily task unavailable.", 404);
+      t.Removed = "1"; put_(sh, TASK_H, t); return ok_();
+    }
+    if (u.Active !== "1" || level_(u.Level) !== "Intern") return fail_("Daily tasks are for active interns. Set this person's Type to Intern on Team access first.", 400);
+    const title = clean_(d.title, 200);
+    if (!title) return fail_("Enter the task.", 400);
+    const date = typeof d.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d.date) ? d.date : today;
+    append_(sh, TASK_H, { Type: "Daily", ID: String(nextId_()), Subtask: title, Assigned: date, Status: "Pending", Updated: today, Seen: "" });
+    return ok_();
+  }
+
   /* ---------- admin only ---------- */
   if (!admin) return fail_("Administrator access required.", 403);
   const plSh = sheet_(PL, H[PL]);
@@ -503,22 +528,14 @@ function handle_(action, d, token) {
       if (!knownTeam_(team_(d.team))) return fail_("Unknown team.", 400);
       u.Team = team_(d.team); put_(usersSh, H.Users, u); return ok_();
     }
-    case "daily/add": case "daily/delete": {
-      // a daily task goes to ONE named intern only; it is not a project and is never shown to anyone else
-      const u = read_(usersSh).filter(function (r) { return r.UserID === clean_(d.user_id, 80) && r.Role === "employee" && Number(r.Active) >= 0; })[0];
+    case "member/mentor": {
+      const all = read_(usersSh);
+      const u = all.filter(function (r) { return r.UserID === clean_(d.id, 80) && r.Role === "employee" && Number(r.Active) >= 0; })[0];
       if (!u) return fail_("Employee unavailable.", 404);
-      const sh = userSheet_(u);
-      if (action === "daily/delete") {
-        const t = read_(sh).filter(function (r) { return r.Type === "Daily" && r.ID === String(Number(d.id)) && r.Removed !== "1"; })[0];
-        if (!t) return fail_("Daily task unavailable.", 404);
-        t.Removed = "1"; put_(sh, TASK_H, t); return ok_();
-      }
-      if (u.Active !== "1" || level_(u.Level) !== "Intern") return fail_("Daily tasks are for active interns. Set this person's Type to Intern on Team access first.", 400);
-      const title = clean_(d.title, 200);
-      if (!title) return fail_("Enter the task.", 400);
-      const date = typeof d.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d.date) ? d.date : today;
-      append_(sh, TASK_H, { Type: "Daily", ID: String(nextId_()), Subtask: title, Assigned: date, Status: "Pending", Updated: today, Seen: "" });
-      return ok_();
+      if (level_(u.Level) !== "Intern") return fail_("Only interns have a mentor. Set Type to Intern first.", 400);
+      const mentor = mentorId_(all, d.mentor);
+      if (mentor === null) return fail_("Choose an active employee as the mentor.", 400);
+      u.Mentor = mentor; put_(usersSh, H.Users, u); return ok_();
     }
     case "member/id": {
       // change a person's login ID (for example when an intern joins as an employee). Their tab, tasks and history stay with them.
@@ -808,7 +825,8 @@ function state_(me, today) {
   subtasks.forEach(function (s) { byId[s.SubtaskID] = s; if (s.Parent) hasKids[s.Parent] = true; });
   const pathOf = function (s) { const names = [s.Name]; for (let p = byId[s.Parent], n = 0; p && n < 20; p = byId[p.Parent], n++) names.unshift(p.Name); return names.join(" › "); };
   const leaves = subtasks.filter(function (s) { return !hasKids[s.SubtaskID]; });
-  const targets = admin ? users.filter(function (u) { return u.Role === "employee"; }) : users.filter(function (u) { return u.UserID === me.id; });
+  const mentees = admin ? [] : users.filter(function (u) { return u.Role === "employee" && u.Mentor === me.id && level_(u.Level) === "Intern" && Number(u.Active) >= 0; });   // interns this employee trains
+  const targets = admin ? users.filter(function (u) { return u.Role === "employee"; }) : users.filter(function (u) { return u.UserID === me.id; }).concat(mentees);
   const tasks = [], progress = [], assignmentTasks = [], daily = [], ss = ss_();
   const dailyFrom = Utilities.formatDate(new Date(Date.now() - 45 * 86400000), TZ, "yyyy-MM-dd");   // keep the reply small: last 45 days + anything unfinished
   targets.forEach(function (u) {
@@ -821,6 +839,7 @@ function state_(me, today) {
       daily.push({ id: Number(r.ID), user_id: u.UserID, employee: u.Name, title: r.Subtask, assigned: r.Assigned, status: STATUSES.indexOf(r.Status) >= 0 ? r.Status : "Pending",
         started: r.Started, completed: r.Completed, seen: r.Seen === "1", note: r.Notes, delay_reason: r.DelayReason, delay_note: r.DelayNote });
     });
+    if (!admin && u.UserID !== me.id) return;   // a mentor sees only the daily tasks and logs of their interns, nothing else
     rows.filter(function (r) { return r.Type === "Task" && lc_(r.Project) !== "others"; })   // "Others" is not a project: extra work is logged separately
       .sort(function (a, b) { return Number(a.ID) - Number(b.ID); })
       .forEach(function (r) {
@@ -845,7 +864,7 @@ function state_(me, today) {
   const byName = function (k) { return function (a, b) { return lc_(a[k]).localeCompare(lc_(b[k])); }; };
   const out = {
     assignmentVersion: 2, assignmentTasks: assignmentTasks, user: { id: me.id, name: me.name, role: me.role, level: me.level || "" }, today: today, daily: daily, tasks: tasks, progress: progress,
-    users: [], subtasks: [], commonSubtasks: [], projects: [], updates: [], extras: [], history: [], teams: [],
+    users: [], interns: [], subtasks: [], commonSubtasks: [], projects: [], updates: [], extras: [], history: [], teams: [],
   };
   const log = read_(sheet_("UpdateLog", H.UpdateLog));
   out.history = log.filter(function (r) { return r.Status === "Note" && r.SubtaskID && (admin || r.UserID === me.id); })
@@ -855,11 +874,12 @@ function state_(me, today) {
     .sort(function (a, b) { return b.date.localeCompare(a.date); });
   if (admin) {
     out.users = users.filter(function (u) { return u.Role === "employee" && Number(u.Active) >= 0; })
-      .map(function (u) { return { id: u.UserID, name: u.Name, active: Number(u.Active), team: team_(u.Team), level: level_(u.Level) }; }).sort(byName("name"));
+      .map(function (u) { return { id: u.UserID, name: u.Name, active: Number(u.Active), team: team_(u.Team), level: level_(u.Level), mentor: level_(u.Level) === "Intern" ? (u.Mentor || "") : "" }; }).sort(byName("name"));
     out.subtasks = subtasks.map(function (s) { return { id: Number(s.SubtaskID), project: s.Project, name: s.Name, parent: s.Parent ? Number(s.Parent) : 0, phase: s.Phase, est: hasEst_(s.Est) ? Number(s.Est) : null }; });
     out.commonSubtasks = pl.filter(function (r) { return r.Type === "Common"; }).map(function (r) { return { name: r.Subtask, phase: phase_(r.Phase) }; }).sort(byName("name"));
     out.projects = pl.filter(function (r) { return r.Type === "Project" && lc_(r.Project) !== "others"; }).map(function (r) { return { name: r.Project }; }).sort(byName("name"));
   } else {
+    out.interns = mentees.map(function (u) { return { id: u.UserID, name: u.Name, active: Number(u.Active) }; }).sort(byName("name"));
     out.updates = log.filter(function (r) { return r.UserID === me.id && r.Status !== "Extra" && r.Status !== "Note" && tasks.some(function (t) { return String(t.id) === String(r.TaskID); }); }).reverse()
       .map(function (r) { return { task_id: Number(r.TaskID), date: r.Date, status: r.Status, pending: r.Pending, current_work: r.CurrentWork }; });
   }

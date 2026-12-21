@@ -1006,7 +1006,7 @@ function drawProjectList() {
 async function refresh() {
   const next = await api("state");
   if (!next.user || !Array.isArray(next.tasks)) throw new Error("Invalid server response. Deploy the updated Code.gs web app and refresh.");
-  for (const key of ["progress","users","subtasks","commonSubtasks","projects","updates","extras","history","daily"]) {
+  for (const key of ["progress","users","subtasks","commonSubtasks","projects","updates","extras","history","daily","interns"]) {
     if (!Array.isArray(next[key])) next[key] = [];
   }
   state = next;
@@ -1014,6 +1014,12 @@ async function refresh() {
   $$("[data-admin]").forEach(node => { node.hidden = !admin; });
   $("#identity").textContent = state.user.name;
   $("#password-button").hidden = !admin;
+  // the Interns tab: the admin always sees it; an employee sees it only when interns have been given to them to train
+  const mentor = !admin && state.interns.length > 0;
+  $('[data-view="interns"]').hidden = !(admin || mentor);
+  $("#new-intern").hidden = !admin;
+  $("#interns h1").textContent = admin ? "Interns" : "My interns";
+  $("#interns .intro p").textContent = admin ? "Add interns, give them daily tasks and follow their progress. An intern signs in with their login ID only." : "Interns you are training. Give them daily tasks and read their start and finish times, notes and late reasons.";
   $("#role").textContent = (admin?"Admin":"Employee") + " · " + state.user.id;
   $("#tasks-title").textContent = admin?"Team tasks":"My tasks";
   $$("[data-employee]").forEach(node => { node.hidden = admin; });
@@ -1034,7 +1040,7 @@ async function refresh() {
   setOptions("#employee-filter",state.users.map(user=>[user.id,user.name+" ("+user.id+")"]));
   for (const id of selected.keys()) if (!state.tasks.some(task=>task.id===id)) selected.delete(id);
   drawBatch();
-  show(current === "login" ? (admin ? "dashboard" : "tasks") : (!admin && ["people","interns","projects","attendance","overview","dashboard"].includes(current)) ? "tasks" : current);
+  show(current === "login" ? (admin ? "dashboard" : "tasks") : (!admin && (mentor ? ["people","projects","attendance","overview","dashboard"] : ["people","interns","projects","attendance","overview","dashboard"]).includes(current)) ? "tasks" : current);
   drawTasks();
   drawReports();
   window.drawOverview?.();
@@ -1202,15 +1208,16 @@ function drawDaily() {
     card.id = "daily-card";
     $("#tasks").insertBefore(card,$("#stats"));
   }
-  const mine = state.user.role !== "admin" && (state.user.level === "Intern" || state.daily.length > 0);
+  const own = state.daily.filter(task=>task.user_id===state.user.id);   // a mentor's list also holds their interns' tasks: those are not theirs
+  const mine = state.user.role !== "admin" && (state.user.level === "Intern" || own.length > 0);
   card.hidden = !mine;
   if (!mine) return;
-  const unseen = state.daily.filter(task=>!task.seen);
+  const unseen = own.filter(task=>!task.seen);
   unseen.forEach(task=>newDaily.add(task.id));
   const order = (a,b)=>a.assigned.localeCompare(b.assigned) || a.id-b.id;
-  const now = state.daily.filter(task=>task.assigned <= state.today && (task.status !== "Done" || String(task.completed).slice(0,10) === state.today)).sort(order);
-  const later = state.daily.filter(task=>task.assigned > state.today).sort(order);
-  const fresh = state.daily.filter(task=>newDaily.has(task.id)).length;
+  const now = own.filter(task=>task.assigned <= state.today && (task.status !== "Done" || String(task.completed).slice(0,10) === state.today)).sort(order);
+  const later = own.filter(task=>task.assigned > state.today).sort(order);
+  const fresh = own.filter(task=>newDaily.has(task.id)).length;
   card.replaceChildren(element("h2","My daily tasks"),element("p","Tap Start when you begin a task and Finish when you are done. The time is saved."));
   if (fresh) card.append(element("div","Your admin added "+fresh+" new task"+(fresh===1 ? "" : "s")+" for you.","daily-banner"));
   if (!now.length) card.append(element("p","No tasks for today. Your admin will add them here.","empty"));
@@ -1348,8 +1355,7 @@ const openInterns = new Set();   // interns whose card is unfolded
   const tab = element("button");
   tab.type = "button";
   tab.dataset.view = "interns";
-  tab.dataset.admin = "";
-  tab.hidden = true;
+  tab.hidden = true;   // shown by refresh(): admin, or an employee who has interns
   tab.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M5 20a7 7 0 0 1 14 0"/></svg>Interns';
   $('[data-view="people"]').after(tab);
   const section = element("section");
@@ -1379,8 +1385,10 @@ function internTaskRow(task) {
 function drawInterns() {
   const holder = $("#intern-list");
   holder.replaceChildren();
-  const interns = state.users.filter(user=>user.level==="Intern");
-  if (!interns.length) return holder.append(element("p","No interns yet. Press + Add intern. You can also set Type to Intern on Team access.","empty"));
+  const admin = state.user.role === "admin";
+  const interns = admin ? state.users.filter(user=>user.level==="Intern") : state.interns;
+  const mentors = state.users.filter(user=>user.level!=="Intern" && user.active);   // who can train an intern
+  if (!interns.length) return holder.append(element("p",admin ? "No interns yet. Press + Add intern. You can also set Type to Intern on Team access." : "No interns have been given to you yet.","empty"));
   for (const user of interns) {
     const tasks = state.daily.filter(task=>task.user_id===user.id).sort((a,b)=>b.assigned.localeCompare(a.assigned) || b.id-a.id);
     const card = element("details",undefined,"user-card");
@@ -1402,14 +1410,25 @@ function drawInterns() {
     const body = element("div",undefined,"user-body");
     const actions = element("div",undefined,"member-actions");
     if (user.active) actions.append(button("Add daily task",()=>openDaily(user)));
-    actions.append(button("Change ID",()=>openIdDialog(user)),button(user.active ? "Disable" : "Enable",async()=>{
-      try { await api("access",{id:user.id,active:!user.active}); await refresh(); }
-      catch(error) { $("#notice").textContent = error.message; }
-    }),button("Delete",async()=>{
-      if (!window.confirm("Delete access for "+user.name+" ("+user.id+")? Their task history will be kept.")) return;
-      try { await api("member/delete",{id:user.id}); await refresh(); $("#notice").textContent = "Intern deleted."; }
-      catch(error) { $("#notice").textContent = error.message; }
-    }));
+    if (admin) {
+      // the employee who trains this intern; they get this intern in their own Interns tab
+      const mentorSelect = element("select");
+      mentorSelect.setAttribute("aria-label","Mentor for "+user.name);
+      mentorSelect.append(new Option("No mentor",""),...mentors.map(m=>new Option("Mentor: "+m.name+" ("+m.id+")",m.id)));
+      mentorSelect.value = mentors.some(m=>m.id===user.mentor) ? user.mentor : "";
+      mentorSelect.addEventListener("change",async()=>{
+        try { await api("member/mentor",{id:user.id,mentor:mentorSelect.value}); await refresh(); $("#notice").textContent = mentorSelect.value ? user.name+" now trains under "+mentorSelect.value+"." : user.name+" has no mentor now."; }
+        catch(error) { $("#notice").textContent = error.message; mentorSelect.value = user.mentor || ""; }
+      });
+      actions.append(mentorSelect,button("Change ID",()=>openIdDialog(user)),button(user.active ? "Disable" : "Enable",async()=>{
+        try { await api("access",{id:user.id,active:!user.active}); await refresh(); }
+        catch(error) { $("#notice").textContent = error.message; }
+      }),button("Delete",async()=>{
+        if (!window.confirm("Delete access for "+user.name+" ("+user.id+")? Their task history will be kept.")) return;
+        try { await api("member/delete",{id:user.id}); await refresh(); $("#notice").textContent = "Intern deleted."; }
+        catch(error) { $("#notice").textContent = error.message; }
+      }));
+    }
     body.append(actions);
     if (!tasks.length) body.append(element("p","No daily tasks yet.","empty"));
     for (const task of tasks.slice(0,30)) body.append(internTaskRow(task));
