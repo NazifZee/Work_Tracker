@@ -1351,6 +1351,7 @@ function drawMembers() {
 /* ---------- Interns tab (admin) ----------
    A menu tab and screen added here (not in index.html): add interns, give each a daily task, see their tasks with start/finish times. */
 const openInterns = new Set();   // interns whose card is unfolded
+let openMentorPick = "";         // intern whose mentor list is open (stays open while ticking)
 (() => {
   const tab = element("button");
   tab.type = "button";
@@ -1412,15 +1413,29 @@ function drawInterns() {
     if (user.active) actions.append(button("Add daily task",()=>openDaily(user)));
     if (admin) {
       // the employee who trains this intern; they get this intern in their own Interns tab
-      const mentorSelect = element("select");
-      mentorSelect.setAttribute("aria-label","Mentor for "+user.name);
-      mentorSelect.append(new Option("No mentor",""),...mentors.map(m=>new Option("Mentor: "+m.name+" ("+m.id+")",m.id)));
-      mentorSelect.value = mentors.some(m=>m.id===user.mentor) ? user.mentor : "";
-      mentorSelect.addEventListener("change",async()=>{
-        try { await api("member/mentor",{id:user.id,mentor:mentorSelect.value}); await refresh(); $("#notice").textContent = mentorSelect.value ? user.name+" now trains under "+mentorSelect.value+"." : user.name+" has no mentor now."; }
-        catch(error) { $("#notice").textContent = error.message; mentorSelect.value = user.mentor || ""; }
-      });
-      actions.append(mentorSelect,button("Change ID",()=>openIdDialog(user)),button(user.active ? "Disable" : "Enable",async()=>{
+      // one or more mentors: tick the employees; each tick is saved at once
+      const chosen = (user.mentors || []).filter(id=>mentors.some(m=>m.id===id));
+      const mentorBox = element("details",undefined,"mentor-pick");
+      mentorBox.append(element("summary",chosen.length ? "Mentors: "+chosen.map(id=>mentors.find(m=>m.id===id).name).join(", ") : "Mentors: none"));
+      const mentorList = element("div",undefined,"mentor-list");
+      for (const m of mentors) {
+        const label = element("label");
+        const box = element("input");
+        box.type = "checkbox";
+        box.checked = chosen.includes(m.id);
+        box.addEventListener("change",async()=>{
+          const next = mentors.filter(x=>x.id===m.id ? box.checked : chosen.includes(x.id)).map(x=>x.id);
+          try { openMentorPick = user.id; await api("member/mentor",{id:user.id,mentor:next}); await refresh(); }
+          catch(error) { box.checked = !box.checked; $("#notice").textContent = error.message; }
+        });
+        label.append(box," "+m.name+" ("+m.id+")");
+        mentorList.append(label);
+      }
+      if (!mentors.length) mentorList.append(element("p","No employees yet.","empty"));
+      mentorBox.append(mentorList);
+      mentorBox.open = openMentorPick === user.id;
+      mentorBox.addEventListener("toggle",()=>{ if (mentorBox.open) openMentorPick = user.id; else if (openMentorPick === user.id) openMentorPick = ""; });
+      actions.append(mentorBox,button("Change ID",()=>openIdDialog(user)),button(user.active ? "Disable" : "Enable",async()=>{
         try { await api("access",{id:user.id,active:!user.active}); await refresh(); }
         catch(error) { $("#notice").textContent = error.message; }
       }),button("Delete",async()=>{

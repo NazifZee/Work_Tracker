@@ -44,14 +44,19 @@ function saveTeams_(list) {
 }
 function knownTeam_(t) { return !t || ["Art", "Development", "R&D"].indexOf(t) >= 0 || customTeams_().indexOf(t) >= 0; }
 function level_(v) { return v === "Intern" ? "Intern" : ""; }   // "" = employee
-/** a valid mentor = an active employee who is not an intern; "" = none; null = not valid */
-function mentorId_(users, v) {
-  const id = clean_(v, 80);
-  if (!id) return "";
-  const m = users.filter(function (r) { return r.UserID === id && r.Role === "employee" && r.Active === "1" && level_(r.Level) !== "Intern"; })[0];
-  return m ? m.UserID : null;
-}
-function hasEst_(v) { return v !== undefined && v !== null && String(v) !== ""; }
+/** Mentor column = comma-separated UserIDs of the employees who train this intern */
+function mentorList_(v) { return String(v || "").split(",").map(function (x) { return x.trim(); }).filter(Boolean); }
+/** valid mentors = active employees who are not interns; returns the cleaned comma list, or null when one is not valid (v = array or string) */
+function mentorIds_(users, v) {
+  const ids = (Array.isArray(v) ? v : mentorList_(v)).map(function (x) { return clean_(x, 80); }).filter(Boolean);
+  const out = [];
+  for (let i = 0; i < ids.length; i++) {
+    const m = users.filter(function (r) { return r.UserID === ids[i] && r.Role === "employee" && r.Active === "1" && level_(r.Level) !== "Intern"; })[0];
+    if (!m) return null;
+    if (out.indexOf(m.UserID) < 0) out.push(m.UserID);
+  }
+  return out.slice(0, 10).join(",");
+}function hasEst_(v) { return v !== undefined && v !== null && String(v) !== ""; }
 function phase_(v) { return PHASES.indexOf(v) >= 0 ? v : "Development"; }
 /** adds any missing column headers to an existing tab (older sheets get the new columns automatically) */
 function ensureHeaders_(sh, headers) {
@@ -393,7 +398,7 @@ function handle_(action, d, token) {
   if (action === "daily/add" || action === "daily/delete") {
     // the admin can set a daily task for any intern; an employee only for the interns they mentor
     const u = read_(sheet_("Users", H.Users)).filter(function (r) { return r.UserID === clean_(d.user_id, 80) && r.Role === "employee" && Number(r.Active) >= 0; })[0];
-    if (!u || (!admin && (u.Mentor !== me.id || level_(u.Level) !== "Intern"))) return fail_("Employee unavailable.", 404);
+    if (!u || (!admin && (mentorList_(u.Mentor).indexOf(me.id) < 0 || level_(u.Level) !== "Intern"))) return fail_("Employee unavailable.", 404);
     const sh = userSheet_(u);
     if (action === "daily/delete") {
       const t = read_(sh).filter(function (r) { return r.Type === "Daily" && r.ID === String(Number(d.id)) && r.Removed !== "1"; })[0];
@@ -533,8 +538,8 @@ function handle_(action, d, token) {
       const u = all.filter(function (r) { return r.UserID === clean_(d.id, 80) && r.Role === "employee" && Number(r.Active) >= 0; })[0];
       if (!u) return fail_("Employee unavailable.", 404);
       if (level_(u.Level) !== "Intern") return fail_("Only interns have a mentor. Set Type to Intern first.", 400);
-      const mentor = mentorId_(all, d.mentor);
-      if (mentor === null) return fail_("Choose an active employee as the mentor.", 400);
+      const mentor = mentorIds_(all, d.mentor);
+      if (mentor === null) return fail_("Choose active employees as mentors.", 400);
       u.Mentor = mentor; put_(usersSh, H.Users, u); return ok_();
     }
     case "member/id": {
@@ -825,7 +830,7 @@ function state_(me, today) {
   subtasks.forEach(function (s) { byId[s.SubtaskID] = s; if (s.Parent) hasKids[s.Parent] = true; });
   const pathOf = function (s) { const names = [s.Name]; for (let p = byId[s.Parent], n = 0; p && n < 20; p = byId[p.Parent], n++) names.unshift(p.Name); return names.join(" › "); };
   const leaves = subtasks.filter(function (s) { return !hasKids[s.SubtaskID]; });
-  const mentees = admin ? [] : users.filter(function (u) { return u.Role === "employee" && u.Mentor === me.id && level_(u.Level) === "Intern" && Number(u.Active) >= 0; });   // interns this employee trains
+  const mentees = admin ? [] : users.filter(function (u) { return u.Role === "employee" && mentorList_(u.Mentor).indexOf(me.id) >= 0 && level_(u.Level) === "Intern" && Number(u.Active) >= 0; });   // interns this employee trains
   const targets = admin ? users.filter(function (u) { return u.Role === "employee"; }) : users.filter(function (u) { return u.UserID === me.id; }).concat(mentees);
   const tasks = [], progress = [], assignmentTasks = [], daily = [], ss = ss_();
   const dailyFrom = Utilities.formatDate(new Date(Date.now() - 45 * 86400000), TZ, "yyyy-MM-dd");   // keep the reply small: last 45 days + anything unfinished
@@ -874,7 +879,7 @@ function state_(me, today) {
     .sort(function (a, b) { return b.date.localeCompare(a.date); });
   if (admin) {
     out.users = users.filter(function (u) { return u.Role === "employee" && Number(u.Active) >= 0; })
-      .map(function (u) { return { id: u.UserID, name: u.Name, active: Number(u.Active), team: team_(u.Team), level: level_(u.Level), mentor: level_(u.Level) === "Intern" ? (u.Mentor || "") : "" }; }).sort(byName("name"));
+      .map(function (u) { return { id: u.UserID, name: u.Name, active: Number(u.Active), team: team_(u.Team), level: level_(u.Level), mentors: level_(u.Level) === "Intern" ? mentorList_(u.Mentor) : [] }; }).sort(byName("name"));
     out.subtasks = subtasks.map(function (s) { return { id: Number(s.SubtaskID), project: s.Project, name: s.Name, parent: s.Parent ? Number(s.Parent) : 0, phase: s.Phase, est: hasEst_(s.Est) ? Number(s.Est) : null }; });
     out.commonSubtasks = pl.filter(function (r) { return r.Type === "Common"; }).map(function (r) { return { name: r.Subtask, phase: phase_(r.Phase) }; }).sort(byName("name"));
     out.projects = pl.filter(function (r) { return r.Type === "Project" && lc_(r.Project) !== "others"; }).map(function (r) { return { name: r.Project }; }).sort(byName("name"));

@@ -517,3 +517,8 @@ footer{justify-content:flex-end;margin-top:4px}
 #id-dialog{width:min(480px,calc(100vw - 24px));overflow-x:hidden}
 #id-dialog form{min-width:0}
 #id-dialog input{width:100%;box-sizing:border-box}
+
+.mentor-pick{position:relative;border:1px solid var(--line);border-radius:6px;background:var(--panel)}
+.mentor-pick>summary{cursor:pointer;padding:6px 10px;font-size:13px;list-style:none}
+.mentor-list{display:grid;gap:4px;padding:8px 10px;border-top:1px solid var(--line);max-height:220px;overflow:auto}
+.mentor-list label{display:flex;align-items:center;gap:6px;font-size:13px;cursor:pointer}
