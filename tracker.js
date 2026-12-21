@@ -42,10 +42,10 @@ function show(view) {
   if (view === "attendance" && state?.user.role !== "admin") return;
   if (view !== "attendance") attendanceRequest++;
   current = view;
-  for (const pane of ["login","tasks","dashboard","overview","projects","people","reports","attendance"]) $("#" + pane).hidden = view !== pane;
+  for (const pane of ["login","tasks","dashboard","overview","projects","people","interns","reports","attendance"]) $("#" + pane).hidden = view !== pane;
   $("#nav").hidden = $("#profile").hidden = $("#reload").hidden = view === "login";
   $("#today").textContent = state?.today ?? "";
-  $("#location").textContent = {login:"Sign in",tasks:"Tasks",dashboard:"Dashboard",projects:"Projects",people:"Team access",reports:"Reports",attendance:"Attendance",overview:"Overview"}[view];
+  $("#location").textContent = {login:"Sign in",tasks:"Tasks",dashboard:"Dashboard",projects:"Projects",people:"Team access",interns:"Interns",reports:"Reports",attendance:"Attendance",overview:"Overview"}[view];
   for (const button of $$("[data-view]")) {
     if (button.dataset.view === view) button.setAttribute("aria-current","page");
     else button.removeAttribute("aria-current");
@@ -1034,7 +1034,7 @@ async function refresh() {
   setOptions("#employee-filter",state.users.map(user=>[user.id,user.name+" ("+user.id+")"]));
   for (const id of selected.keys()) if (!state.tasks.some(task=>task.id===id)) selected.delete(id);
   drawBatch();
-  show(current === "login" ? (admin ? "dashboard" : "tasks") : (!admin && ["people","projects","attendance","overview","dashboard"].includes(current)) ? "tasks" : current);
+  show(current === "login" ? (admin ? "dashboard" : "tasks") : (!admin && ["people","interns","projects","attendance","overview","dashboard"].includes(current)) ? "tasks" : current);
   drawTasks();
   drawReports();
   window.drawOverview?.();
@@ -1044,6 +1044,7 @@ async function refresh() {
   renderCommonSubtasks();
   drawProjectList();
   drawMembers();
+  drawInterns();
 }
 /* Employee teams are saved in the Users sheet. Art, Development and R&D always exist; more can be added (Config > Teams). */
 const BUILTIN_TEAMS = [["Art","Art team","Artists"],["Development","Development team","Developers"],["R&D","R&D team","Researchers"]];
@@ -1097,7 +1098,13 @@ function fmtStamp(value) {
   const [day,time] = String(value).split(" ");
   return day === state.today ? time : fmtDay(day)+" "+time;
 }
+/* A daily task is late when it is not finished by the day it was set for (or was finished after that day). */
+function dailyLate(task) {
+  return task.status === "Done" ? String(task.completed).slice(0,10) > task.assigned : state.today > task.assigned;
+}
+const dailyDraft = new Map();   // typed-but-unsaved note and late reason per task, so a refresh does not wipe them
 function dailyRow(task, canWork) {
+  const holder = element("div",undefined,"daily-item");
   const row = element("div",undefined,"daily-row");
   const info = element("div");
   info.append(element("strong",task.title));
@@ -1108,18 +1115,53 @@ function dailyRow(task, canWork) {
   info.append(element("small",meta.join(" · ")));
   const side = element("div",undefined,"daily-actions");
   side.append(element("span",task.status,"chip "+task.status.toLowerCase().replace(" ","-")));
-  const go = (label,next)=>{
-    const control = button(label,async()=>{
-      control.disabled = true;
-      try { await api("daily/progress",{id:task.id,status:next}); await refresh(); }
-      catch(error) { $("#notice").textContent = error.message; control.disabled = false; }
-    });
-    side.append(control);
-  };
-  if (canWork && task.status === "Pending") go("Start","In progress");
-  if (canWork && task.status === "In progress") go("Finish","Done");
   row.append(info,side);
-  return row;
+  holder.append(row);
+  if (!canWork) return holder;
+  const draft = dailyDraft.get(task.id) || {note:task.note || "",reason:task.delay_reason || "",detail:task.delay_note || ""};
+  dailyDraft.set(task.id,draft);
+  const late = dailyLate(task);
+  const area = element("div",undefined,"daily-notes");
+  const noteField = element("label","Notes");
+  const note = element("textarea");
+  note.rows = 2; note.maxLength = 1000; note.value = draft.note;
+  note.placeholder = "What did you do? Add a note any time.";
+  note.addEventListener("input",()=>{ draft.note = note.value; message.textContent = ""; });
+  noteField.append(note);
+  area.append(noteField);
+  let reason, detail;
+  if (late || draft.reason) {
+    const whyField = element("label",late && task.status !== "Done" ? "Why is it late? (needed to finish)" : "Why was it late?");
+    reason = element("select");
+    reason.append(new Option("Pick a reason",""),...DELAY_REASONS.map(item=>new Option(item,item)));
+    reason.value = draft.reason;
+    reason.addEventListener("change",()=>{ draft.reason = reason.value; message.textContent = ""; });
+    whyField.append(reason);
+    const detailField = element("label","Details");
+    detail = element("input");
+    detail.maxLength = 300; detail.placeholder = "What happened, in a line"; detail.value = draft.detail;
+    detail.addEventListener("input",()=>{ draft.detail = detail.value; });
+    detailField.append(detail);
+    area.append(whyField,detailField);
+  }
+  const message = element("div",undefined,"form-error");
+  const save = async (next,control)=>{
+    if (next === "Done" && late && !draft.reason) { message.textContent = "Pick why it is late first."; return; }
+    control.disabled = true;
+    try {
+      await api("daily/progress",{id:task.id,status:next,note:draft.note,delay_reason:draft.reason,delay_note:draft.detail});
+      dailyDraft.delete(task.id);
+      await refresh();
+    } catch(error) { message.textContent = error.message; control.disabled = false; }
+  };
+  const buttons = element("div",undefined,"daily-actions");
+  const make = (label,next,primary)=>{ const control = button(label,()=>save(next,control)); if (primary) control.classList.add("primary"); buttons.append(control); };
+  if (task.status === "Pending") make("Start","In progress");
+  if (task.status === "In progress") make("Finish","Done");
+  make("Save note","",false);
+  area.append(buttons,message);
+  holder.append(area);
+  return holder;
 }
 function drawDaily() {
   let card = $("#daily-card");
@@ -1265,6 +1307,114 @@ function drawMembers() {
     box.append(holderTable);
     holder.append(box);
   }
+}
+/* ---------- Interns tab (admin) ----------
+   A menu tab and screen added here (not in index.html): add interns, give each a daily task, see their tasks with start/finish times. */
+const openInterns = new Set();   // interns whose card is unfolded
+(() => {
+  const tab = element("button");
+  tab.type = "button";
+  tab.dataset.view = "interns";
+  tab.dataset.admin = "";
+  tab.hidden = true;
+  tab.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M5 20a7 7 0 0 1 14 0"/></svg>Interns';
+  $('[data-view="people"]').after(tab);
+  const section = element("section");
+  section.id = "interns";
+  section.hidden = true;
+  section.innerHTML = '<div class="intro heading"><div><h1>Interns</h1><p>Add interns, give them daily tasks and follow their progress. An intern signs in with their login ID only.</p></div><button class="primary" id="new-intern">+ Add intern</button></div><div id="intern-list" class="stack"></div>';
+  $("#people").after(section);
+  $("#new-intern").addEventListener("click",()=>openInternDialog());
+})();
+function internTaskRow(task) {
+  const row = element("div",undefined,"daily-row");
+  const info = element("div");
+  info.append(element("strong",task.title),element("small",fmtDay(task.assigned)+(task.started ? " · Started "+fmtStamp(task.started) : "")+(task.completed ? " · Finished "+fmtStamp(task.completed) : "")));
+  if (task.note) info.append(element("small","Note: "+task.note));
+  if (task.delay_reason) info.append(element("small","Late because: "+task.delay_reason+(task.delay_note ? " – "+task.delay_note : "")));
+  const side = element("div",undefined,"daily-actions");
+  side.append(element("span",task.status,"chip "+task.status.toLowerCase().replace(" ","-")));
+  if (dailyLate(task)) side.append(element("span","Late","chip late"));
+  side.append(button("Delete",async()=>{
+    if (!window.confirm("Delete this task for this intern?")) return;
+    try { await api("daily/delete",{user_id:task.user_id,id:task.id}); await refresh(); }
+    catch(error) { $("#notice").textContent = error.message; }
+  }));
+  row.append(info,side);
+  return row;
+}
+function drawInterns() {
+  const holder = $("#intern-list");
+  holder.replaceChildren();
+  const interns = state.users.filter(user=>user.level==="Intern");
+  if (!interns.length) return holder.append(element("p","No interns yet. Press + Add intern. You can also set Type to Intern on Team access.","empty"));
+  for (const user of interns) {
+    const tasks = state.daily.filter(task=>task.user_id===user.id).sort((a,b)=>b.assigned.localeCompare(a.assigned) || b.id-a.id);
+    const card = element("details",undefined,"user-card");
+    card.style.setProperty("--user",userColor(user.id));
+    card.open = openInterns.has(user.id);
+    card.addEventListener("toggle",()=>{ if (card.open) openInterns.add(user.id); else openInterns.delete(user.id); });
+    const title = element("span",undefined,"user-name");
+    title.append(user.name,element("small",user.id+(user.active ? "" : " · disabled")));
+    const chips = element("span",undefined,"chips");
+    for (const label of ["Pending","In progress","Done"]) {
+      const count = tasks.filter(task=>task.status===label).length;
+      if (count) chips.append(element("span",label+" "+count,"chip "+label.toLowerCase().replace(" ","-")));
+    }
+    const late = tasks.filter(task=>task.status!=="Done" && task.assigned < state.today).length;
+    if (late) chips.append(element("span","Late "+late,"chip late"));
+    const initials = user.name.trim().split(/\s+/).map(part=>part[0]).join("").slice(0,2).toUpperCase();
+    const summary = element("summary");
+    summary.append(element("span",initials,"avatar"),title,chips);
+    const body = element("div",undefined,"user-body");
+    const actions = element("div",undefined,"member-actions");
+    if (user.active) actions.append(button("Add daily task",()=>openDaily(user)));
+    actions.append(button(user.active ? "Disable" : "Enable",async()=>{
+      try { await api("access",{id:user.id,active:!user.active}); await refresh(); }
+      catch(error) { $("#notice").textContent = error.message; }
+    }),button("Delete",async()=>{
+      if (!window.confirm("Delete access for "+user.name+" ("+user.id+")? Their task history will be kept.")) return;
+      try { await api("member/delete",{id:user.id}); await refresh(); $("#notice").textContent = "Intern deleted."; }
+      catch(error) { $("#notice").textContent = error.message; }
+    }));
+    body.append(actions);
+    if (!tasks.length) body.append(element("p","No daily tasks yet.","empty"));
+    for (const task of tasks.slice(0,30)) body.append(internTaskRow(task));
+    card.append(summary,body);
+    holder.append(card);
+  }
+}
+function openInternDialog() {
+  let dialog = $("#intern-dialog");
+  if (!dialog) {
+    dialog = document.createElement("dialog");
+    dialog.id = "intern-dialog";
+    dialog.innerHTML = '<form class="stack"><h2>Add intern</h2><p>A sheet tab is created for them. They sign in with the login ID only, no password.</p><label>Name<input name="name" maxlength="100" autocomplete="off"></label><label>Login ID <small>(what they type to sign in, for example their name)</small><input name="id" maxlength="40" autocomplete="off"></label><div class="form-error" role="alert"></div><footer><button type="button" data-x>Cancel</button><button class="primary">Add intern</button></footer></form>';
+    document.body.append(dialog);
+    const form = $("form",dialog);
+    let touched = false;
+    $("[data-x]",dialog).addEventListener("click",()=>dialog.close());
+    form.elements.id.addEventListener("input",()=>{ touched = true; });
+    form.elements.name.addEventListener("input",()=>{ if (!touched) form.elements.id.value = form.elements.name.value.toLowerCase().replace(/[^a-z0-9._-]/g,"").slice(0,40); });
+    form.addEventListener("input",()=>{ $(".form-error",dialog).textContent = ""; });
+    form.addEventListener("reset",()=>{ touched = false; });
+    form.addEventListener("submit",async event=>{
+      event.preventDefault();
+      const error = $(".form-error",dialog), name = form.elements.name.value.trim(), id = form.elements.id.value.trim();
+      if (!name) { error.textContent = "Enter the intern's name."; return; }
+      if (!/^[a-zA-Z0-9._-]{3,40}$/.test(id)) { error.textContent = "Login ID: 3 to 40 letters, numbers, dot, dash or underscore, no spaces."; return; }
+      try {
+        await api("member",{name,id,level:"Intern"});
+        dialog.close();
+        form.reset();
+        await refresh();
+        $("#notice").textContent = name+" was added. They can sign in with the login ID "+id.toLowerCase()+".";
+      } catch(problem) { error.textContent = problem.message; }
+    });
+  }
+  $("form",dialog).reset();
+  $(".form-error",dialog).textContent = "";
+  dialog.showModal();
 }
 for (const control of $$("[data-view]")) control.addEventListener("click",()=>{
   show(control.dataset.view);

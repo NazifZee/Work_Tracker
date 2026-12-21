@@ -353,14 +353,23 @@ function handle_(action, d, token) {
       rows.filter(function (r) { return r.Seen !== "1"; }).forEach(function (r) { r.Seen = "1"; put_(sh, TASK_H, r); });
       return ok_();
     }
-    const status = clean_(d.status, 20);
-    if (["Pending", "In progress", "Done"].indexOf(status) < 0) return fail_("Choose Pending, In progress or Done.", 400);
     const t = rows.filter(function (r) { return r.ID === String(Number(d.id)); })[0];
     if (!t) return fail_("Daily task unavailable.", 404);
+    // status is optional: leaving it out only saves the note / late reason
+    const asked = clean_(d.status, 20);
+    if (asked && ["Pending", "In progress", "Done"].indexOf(asked) < 0) return fail_("Choose Pending, In progress or Done.", 400);
+    const status = asked || (STATUSES.indexOf(t.Status) >= 0 ? t.Status : "Pending");
     const now = stamp_();
-    t.Status = status; t.Updated = today; t.Seen = "1";
-    if (status === "Pending") { t.Started = ""; t.Completed = ""; }
-    else { t.Started = t.Started || now; t.Completed = status === "Done" ? now : ""; }
+    const started = status === "Pending" ? "" : (t.Started || now);
+    const completed = status === "Done" ? (t.Status === "Done" && t.Completed ? t.Completed : now) : "";
+    // late = not finished by the day it was set for; a reason is needed to finish a late task
+    const late = !!t.Assigned && (status === "Done" ? completed.slice(0, 10) > t.Assigned : today > t.Assigned);
+    const reason = typeof d.delay_reason === "string" && DELAY_REASONS.indexOf(d.delay_reason) >= 0 ? d.delay_reason : (t.DelayReason || "");
+    if (status === "Done" && late && !reason) return fail_("This task is past its date (" + t.Assigned + "). Pick a reason for the delay.", 400);
+    t.Status = status; t.Started = started; t.Completed = completed; t.Updated = today; t.Seen = "1";
+    if (typeof d.note === "string") t.Notes = clean_(d.note, 1000);
+    t.DelayReason = reason;
+    if (typeof d.delay_note === "string") t.DelayNote = clean_(d.delay_note, 300);
     put_(sh, TASK_H, t);
     return ok_();
   }
@@ -794,7 +803,7 @@ function state_(me, today) {
     rows.forEach(function (r) {
       if (r.Type !== "Daily" || r.Removed === "1" || (r.Assigned < dailyFrom && r.Status === "Done")) return;
       daily.push({ id: Number(r.ID), user_id: u.UserID, employee: u.Name, title: r.Subtask, assigned: r.Assigned, status: STATUSES.indexOf(r.Status) >= 0 ? r.Status : "Pending",
-        started: r.Started, completed: r.Completed, seen: r.Seen === "1" });
+        started: r.Started, completed: r.Completed, seen: r.Seen === "1", note: r.Notes, delay_reason: r.DelayReason, delay_note: r.DelayNote });
     });
     rows.filter(function (r) { return r.Type === "Task" && lc_(r.Project) !== "others"; })   // "Others" is not a project: extra work is logged separately
       .sort(function (a, b) { return Number(a.ID) - Number(b.ID); })

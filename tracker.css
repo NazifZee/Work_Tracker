@@ -502,3 +502,14 @@ footer{justify-content:flex-end;margin-top:4px}
 .daily-new{margin-left:8px}
 .daily-banner{margin:10px 0;padding:8px 12px;border:1px solid var(--accent-line);border-radius:var(--radius);background:var(--accent-soft);font-weight:600}
 #daily-dialog form{min-width:min(480px,90vw)}
+
+/* dialog width fix (daily task / add intern) */
+#daily-dialog,#intern-dialog{width:min(520px,calc(100vw - 24px));overflow-x:hidden}
+#daily-dialog form,#intern-dialog form{min-width:0}
+#daily-dialog input,#intern-dialog input{width:100%;box-sizing:border-box}
+#interns .user-card{margin:0}
+
+/* intern daily task notes and late reason */
+.daily-notes{display:grid;gap:8px;padding:0 0 12px}
+.daily-notes label{display:grid;gap:4px;font-weight:600;font-size:13px}
+.daily-notes textarea,.daily-notes input,.daily-notes select{width:100%;box-sizing:border-box;font-weight:400}
