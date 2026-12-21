@@ -16,7 +16,7 @@ const STATUSES = ["Pending", "In progress", "Done", "Delayed"];
 const ATTENDANCE_TYPES = ["Off", "First half", "Second half", "Half day", "Permission", "Work from home"];
 const H = {
   Attendance: ["Date", "Day", "UserID", "Name", "Status", "Notes", "RecordID", "Hours"],
-  Users: ["UserID", "Name", "Role", "Active", "SheetName", "Created", "Team"],
+  Users: ["UserID", "Name", "Role", "Active", "SheetName", "Created", "Team", "Level"],
   Config: ["Setting", "Value"],
   // Type = Project | Subtask | Common; Parent = ID of the parent subtask (blank = top level);
   // Phase = R&D | Art | Development (blank = Development); Est = estimated working days (blank = none)
@@ -27,7 +27,10 @@ const H = {
 const PL = "Project List";
 const PHASES = ["R&D", "Art", "Development"];
 const DELAY_REASONS = ["Waiting on feedback or approval", "Waiting on assets or files", "Scope or concept change", "Technical issue", "Not enough people or time", "Underestimated the work", "Other"];
-const TASK_H = ["Type", "ID", "Project", "Subtask", "Assigned", "Due", "Status", "Started", "Completed", "Updated", "Notes", "TaskID", "AssignedSubtasks", "Removed", "DelayReason", "DelayNote"];
+const TASK_H = ["Type", "ID", "Project", "Subtask", "Assigned", "Due", "Status", "Started", "Completed", "Updated", "Notes", "TaskID", "AssignedSubtasks", "Removed", "DelayReason", "DelayNote", "Seen"];
+// Intern daily tasks live in the intern's own tab as Type = "Daily" rows (Subtask = the task, Started/Completed = "yyyy-MM-dd HH:mm").
+// They are not projects: nothing else in this file reads Type "Daily".
+function stamp_() { return Utilities.formatDate(new Date(), TZ, "yyyy-MM-dd HH:mm"); }
 const ensured_ = {};
 function team_(v) { return clean_(v, 40); }
 /** Teams you add yourself are kept as a comma-separated list in Config > Teams. Art, Development and R&D always exist. */
@@ -40,6 +43,7 @@ function saveTeams_(list) {
   if (row) cfg.getRange(row._row, 2).setValue(list.join(",")); else cfg.appendRow(["Teams", list.join(",")]);
 }
 function knownTeam_(t) { return !t || ["Art", "Development", "R&D"].indexOf(t) >= 0 || customTeams_().indexOf(t) >= 0; }
+function level_(v) { return v === "Intern" ? "Intern" : ""; }   // "" = employee
 function hasEst_(v) { return v !== undefined && v !== null && String(v) !== ""; }
 function phase_(v) { return PHASES.indexOf(v) >= 0 ? v : "Development"; }
 /** adds any missing column headers to an existing tab (older sheets get the new columns automatically) */
@@ -242,7 +246,7 @@ function login_(d) {
 function me_(sid) {
   if (sid === "admin") return { id: "admin", name: "Administrator", role: "admin" };
   const u = read_(sheet_("Users", H.Users)).filter(function (r) { return r.UserID === sid && r.Role === "employee" && r.Active === "1"; })[0];
-  return u ? { id: u.UserID, name: u.Name, role: "employee", SheetName: u.SheetName } : null;
+  return u ? { id: u.UserID, name: u.Name, role: "employee", SheetName: u.SheetName, level: level_(u.Level) } : null;
 }
 
 function handle_(action, d, token) {
@@ -339,6 +343,25 @@ function handle_(action, d, token) {
       task.Started = task.Started || today;
     }
     put_(sh, TASK_H, task);
+    return ok_();
+  }
+
+  if (action === "daily/progress" || action === "daily/seen") {
+    if (admin) return fail_("Only employees can update their daily tasks.", 403);
+    const sh = userSheet_(me), rows = read_(sh).filter(function (r) { return r.Type === "Daily" && r.Removed !== "1"; });
+    if (action === "daily/seen") {
+      rows.filter(function (r) { return r.Seen !== "1"; }).forEach(function (r) { r.Seen = "1"; put_(sh, TASK_H, r); });
+      return ok_();
+    }
+    const status = clean_(d.status, 20);
+    if (["Pending", "In progress", "Done"].indexOf(status) < 0) return fail_("Choose Pending, In progress or Done.", 400);
+    const t = rows.filter(function (r) { return r.ID === String(Number(d.id)); })[0];
+    if (!t) return fail_("Daily task unavailable.", 404);
+    const now = stamp_();
+    t.Status = status; t.Updated = today; t.Seen = "1";
+    if (status === "Pending") { t.Started = ""; t.Completed = ""; }
+    else { t.Started = t.Started || now; t.Completed = status === "Done" ? now : ""; }
+    put_(sh, TASK_H, t);
     return ok_();
   }
 
@@ -462,7 +485,7 @@ function handle_(action, d, token) {
       if (read_(usersSh).some(function (r) { return lc_(r.UserID) === id; })) return fail_("That user ID already exists.", 409);
       const tab = tabName_(name, id);
       sheet_(tab, TASK_H);                       // <- the employee's own sheet tab
-      append_(usersSh, H.Users, { UserID: id, Name: name, Role: "employee", Active: "1", SheetName: tab, Created: today, Team: team_(d.team) });
+      append_(usersSh, H.Users, { UserID: id, Name: name, Role: "employee", Active: "1", SheetName: tab, Created: today, Team: team_(d.team), Level: level_(d.level) });
       return ok_();
     }
     case "member/team": {
@@ -470,6 +493,28 @@ function handle_(action, d, token) {
       if (!u) return fail_("Employee unavailable.", 404);
       if (!knownTeam_(team_(d.team))) return fail_("Unknown team.", 400);
       u.Team = team_(d.team); put_(usersSh, H.Users, u); return ok_();
+    }
+    case "daily/add": case "daily/delete": {
+      // a daily task goes to ONE named intern only; it is not a project and is never shown to anyone else
+      const u = read_(usersSh).filter(function (r) { return r.UserID === clean_(d.user_id, 80) && r.Role === "employee" && Number(r.Active) >= 0; })[0];
+      if (!u) return fail_("Employee unavailable.", 404);
+      const sh = userSheet_(u);
+      if (action === "daily/delete") {
+        const t = read_(sh).filter(function (r) { return r.Type === "Daily" && r.ID === String(Number(d.id)) && r.Removed !== "1"; })[0];
+        if (!t) return fail_("Daily task unavailable.", 404);
+        t.Removed = "1"; put_(sh, TASK_H, t); return ok_();
+      }
+      if (u.Active !== "1" || level_(u.Level) !== "Intern") return fail_("Daily tasks are for active interns. Set this person's Type to Intern on Team access first.", 400);
+      const title = clean_(d.title, 200);
+      if (!title) return fail_("Enter the task.", 400);
+      const date = typeof d.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d.date) ? d.date : today;
+      append_(sh, TASK_H, { Type: "Daily", ID: String(nextId_()), Subtask: title, Assigned: date, Status: "Pending", Updated: today, Seen: "" });
+      return ok_();
+    }
+    case "member/level": {
+      const u = read_(usersSh).filter(function (r) { return r.UserID === clean_(d.id, 80) && r.Role === "employee" && Number(r.Active) >= 0; })[0];
+      if (!u) return fail_("Employee unavailable.", 404);
+      u.Level = level_(d.level); put_(usersSh, H.Users, u); return ok_();
     }
     case "team/add": {
       const name = team_(d.name), list = customTeams_();
@@ -739,12 +784,18 @@ function state_(me, today) {
   const pathOf = function (s) { const names = [s.Name]; for (let p = byId[s.Parent], n = 0; p && n < 20; p = byId[p.Parent], n++) names.unshift(p.Name); return names.join(" › "); };
   const leaves = subtasks.filter(function (s) { return !hasKids[s.SubtaskID]; });
   const targets = admin ? users.filter(function (u) { return u.Role === "employee"; }) : users.filter(function (u) { return u.UserID === me.id; });
-  const tasks = [], progress = [], assignmentTasks = [], ss = ss_();
+  const tasks = [], progress = [], assignmentTasks = [], daily = [], ss = ss_();
+  const dailyFrom = Utilities.formatDate(new Date(Date.now() - 45 * 86400000), TZ, "yyyy-MM-dd");   // keep the reply small: last 45 days + anything unfinished
   targets.forEach(function (u) {
     const sh = ss.getSheetByName(u.SheetName);
     if (!sh) return;
     const rows = read_(sh), saved = {}, counts = {};
     rows.forEach(function (r) { if (r.Type === "Subtask") saved[subKey_(rows, r)] = r; });
+    rows.forEach(function (r) {
+      if (r.Type !== "Daily" || r.Removed === "1" || (r.Assigned < dailyFrom && r.Status === "Done")) return;
+      daily.push({ id: Number(r.ID), user_id: u.UserID, employee: u.Name, title: r.Subtask, assigned: r.Assigned, status: STATUSES.indexOf(r.Status) >= 0 ? r.Status : "Pending",
+        started: r.Started, completed: r.Completed, seen: r.Seen === "1" });
+    });
     rows.filter(function (r) { return r.Type === "Task" && lc_(r.Project) !== "others"; })   // "Others" is not a project: extra work is logged separately
       .sort(function (a, b) { return Number(a.ID) - Number(b.ID); })
       .forEach(function (r) {
@@ -768,7 +819,7 @@ function state_(me, today) {
   tasks.sort(function (a, b) { return (a.due || "").localeCompare(b.due || "") || b.id - a.id; });
   const byName = function (k) { return function (a, b) { return lc_(a[k]).localeCompare(lc_(b[k])); }; };
   const out = {
-    assignmentVersion: 2, assignmentTasks: assignmentTasks, user: { id: me.id, name: me.name, role: me.role }, today: today, tasks: tasks, progress: progress,
+    assignmentVersion: 2, assignmentTasks: assignmentTasks, user: { id: me.id, name: me.name, role: me.role, level: me.level || "" }, today: today, daily: daily, tasks: tasks, progress: progress,
     users: [], subtasks: [], commonSubtasks: [], projects: [], updates: [], extras: [], history: [], teams: [],
   };
   const log = read_(sheet_("UpdateLog", H.UpdateLog));
@@ -779,7 +830,7 @@ function state_(me, today) {
     .sort(function (a, b) { return b.date.localeCompare(a.date); });
   if (admin) {
     out.users = users.filter(function (u) { return u.Role === "employee" && Number(u.Active) >= 0; })
-      .map(function (u) { return { id: u.UserID, name: u.Name, active: Number(u.Active), team: team_(u.Team) }; }).sort(byName("name"));
+      .map(function (u) { return { id: u.UserID, name: u.Name, active: Number(u.Active), team: team_(u.Team), level: level_(u.Level) }; }).sort(byName("name"));
     out.subtasks = subtasks.map(function (s) { return { id: Number(s.SubtaskID), project: s.Project, name: s.Name, parent: s.Parent ? Number(s.Parent) : 0, phase: s.Phase, est: hasEst_(s.Est) ? Number(s.Est) : null }; });
     out.commonSubtasks = pl.filter(function (r) { return r.Type === "Common"; }).map(function (r) { return { name: r.Subtask, phase: phase_(r.Phase) }; }).sort(byName("name"));
     out.projects = pl.filter(function (r) { return r.Type === "Project" && lc_(r.Project) !== "others"; }).map(function (r) { return { name: r.Project }; }).sort(byName("name"));

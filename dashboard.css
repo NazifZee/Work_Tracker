@@ -153,3 +153,7 @@
 .project-head{justify-content:flex-start}.project-head .project-title{margin-right:auto}
 
 @media (max-width:760px){.top{flex-wrap:wrap;height:auto;padding-top:6px;padding-bottom:6px;gap:6px}.top-actions{margin-left:auto}}
+
+/* Employees / Interns switch */
+.db-switch{align-self:end;margin-bottom:0}
+.db-switch button{min-height:36px}

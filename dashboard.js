@@ -34,9 +34,13 @@ function model(f) {
   const users = new Map((st.users || []).filter(u => u.active !== 0 && u.active !== false).map(u => [u.id, u]));
   for (const t of st.tasks || []) if (!users.has(t.user_id)) users.set(t.user_id, {id:t.user_id, name:t.employee, team:""});
   const tasks = new Map((st.tasks || []).map(t => [t.id, t]));
-  const keep = u => !f.team || (u.team || "No team") === f.team;
+  const keep = u => (f.group === "intern" ? u.level === "Intern" : u.level !== "Intern") && (!f.team || (u.team || "No team") === f.team);
   const ids = new Set([...users.values()].filter(keep).map(u => u.id));
-  const items = (st.progress || []).map(p => {
+  // Interns have no projects: each daily task becomes one item, grouped under the intern's name, due the day it was set for.
+  const intern = f.group === "intern";
+  const source = intern ? (st.daily || []).map(d => ({id:d.id, task_id:"d" + d.id, user_id:d.user_id, employee:d.employee, project:d.employee, name:d.title, status:d.status,
+    assigned:day(d.assigned), due:day(d.assigned), started:day(d.started), completed:day(d.completed), updated:day(d.completed || d.started || d.assigned)})) : (st.progress || []);
+  const items = source.map(p => {
     const t = tasks.get(p.task_id) || {};
     const o = {...p, user_id:p.user_id ?? t.user_id, employee:p.employee ?? t.employee, project:p.project ?? t.project, due:day(p.due ?? t.due), assigned:day(p.assigned ?? t.assigned)};
     o.done = o.status === "Done" || t.status === "Done";
@@ -79,7 +83,7 @@ function model(f) {
   for (const e of st.extras || []) if (ids.has(e.user_id)) act.push({date:day(e.date), who:users.get(e.user_id)?.name || "", where:"Extra work", what:"", text:e.note});
   act.sort((a, b) => b.date.localeCompare(a.date));
   return {today, users, items, open, done, doneWeek, donePrev, mix, projects, weeks, dl, load, act:act.slice(0, 7),
-    teams:[...new Set([...users.values()].map(u => u.team || "No team"))].sort(), allProjects:[...new Set((st.progress || []).map(p => p.project ?? tasks.get(p.task_id)?.project).filter(Boolean))].sort((a, b) => lc(a).localeCompare(lc(b))),
+    teams:[...new Set([...users.values()].map(u => u.team || "No team"))].sort(), intern, allProjects:[...new Set(source.map(p => p.project ?? tasks.get(p.task_id)?.project).filter(Boolean))].sort((a, b) => lc(a).localeCompare(lc(b))),
     people:ids.size, late:open.filter(p => p.overdue).length, delayed:open.filter(p => p.status === "Delayed").length, running:projects.filter(p => p.state !== "done").length};
 }
 
@@ -90,8 +94,8 @@ function kpis(m) {
   const dTxt = delta === 0 ? "same as last week" : (delta > 0 ? "+" : "−") + Math.abs(delta) + " vs last week";
   const inprog = m.open.filter(p => p.status === "In progress").length;
   const cell = (cls, label, n, sub) => '<div class="db-kpi ' + cls + (n ? "" : " zero") + '"><span class="db-k-label"><i></i>' + label + '</span><b>' + n + '</b><span class="db-k-sub">' + esc(sub) + "</span></div>";
-  return cell("k-proj", "Active projects", m.running, plural(m.people, "person", "people") + " assigned") +
-    cell("k-open", "Open subtasks", m.open.length, inprog + " in progress") +
+  return cell("k-proj", m.intern ? "Interns with tasks" : "Active projects", m.running, plural(m.people, "person", "people") + (m.intern ? " in total" : " assigned")) +
+    cell("k-open", m.intern ? "Open tasks" : "Open subtasks", m.open.length, inprog + " in progress") +
     cell("k-done", "Done, last 7 days", m.doneWeek, dTxt) +
     cell("k-delay", "Delayed", m.delayed, m.delayed ? "marked by the team" : "none flagged") +
     cell("k-late", "Past due", m.late, m.late ? "needs a decision" : "nothing overdue");
@@ -99,11 +103,11 @@ function kpis(m) {
 
 function mixPanel(m) {
   const total = m.items.length;
-  if (!total) return '<p class="db-empty">No subtasks yet. Assign a project to get started.</p>';
+  if (!total) return '<p class="db-empty">' + (m.intern ? "No daily tasks yet. Add one from Team access." : "No subtasks yet. Assign a project to get started.") + "</p>";
   const bar = m.mix.filter(([, n]) => n).map(([s, n]) => '<span class="db-seg" style="flex:' + n + ';background:var(' + STATUS[s][2] + ')" title="' + s + ": " + n + '"></span>').join("");
   const rows = m.mix.map(([s, n]) => '<li><span class="db-dot" style="background:var(' + STATUS[s][2] + ')"></span><span>' + s + "</span><b>" + n + "</b><small>" + Math.round(100 * n / total) + "%</small></li>").join("");
   const pct = Math.round(100 * m.done.length / total);
-  return '<div class="db-mixhead"><div><b class="db-big">' + pct + '%</b><span> of ' + plural(total, "subtask", "subtasks") + ' complete</span></div></div><div class="db-mixbar" role="img" aria-label="Status mix">' + bar + '</div><ul class="db-legend">' + rows + "</ul>";
+  return '<div class="db-mixhead"><div><b class="db-big">' + pct + '%</b><span> of ' + plural(total, m.intern ? "task" : "subtask", m.intern ? "tasks" : "subtasks") + ' complete</span></div></div><div class="db-mixbar" role="img" aria-label="Status mix">' + bar + '</div><ul class="db-legend">' + rows + "</ul>";
 }
 
 function throughput(m) {
@@ -118,7 +122,7 @@ function throughput(m) {
 }
 
 function planner(m) {
-  if (!m.projects.length) return '<p class="db-empty">No projects match.</p>';
+  if (!m.projects.length) return '<p class="db-empty">' + (m.intern ? "No daily tasks yet." : "No projects match.") + "</p>";
   const t = m.today, starts = m.projects.map(p => p.start || t).sort(), ends = m.projects.map(p => p.end || addD(t, 14)).sort();
   let ws = starts[0]; if (ws < addD(t, -42)) ws = addD(t, -42); if (ws > addD(t, -7)) ws = addD(t, -7);
   ws = monday(ws);
@@ -132,7 +136,7 @@ function planner(m) {
     const inside = pr.open.length ? pr.open.slice().sort((a, b) => String(a.due || "9").localeCompare(String(b.due || "9"))).slice(0, 12).map(p => "<li><span>" + esc(p.name) + "</span><small>" + esc(p.employee || "") + "</small>" + chip(p) + "<em>" + (p.due ? esc(dueTxt(p.due, t)) : "no due date") + "</em></li>").join("") + (pr.open.length > 12 ? "<li><small>and " + (pr.open.length - 12) + " more</small></li>" : "") : "<li><small>All subtasks are done.</small></li>";
     return '<details data-p="' + esc(pr.name) + '" class="db-prow ' + pr.state + '"' + '><summary><span class="db-pl"><b>' + swatch(pr.name) + '<span class="db-pn" title="' + esc(pr.name) + '">' + esc(pr.name) + "</span></b><small>" + esc(meta) + '</small></span><span class="db-tr" style="--now:' + x(t) + '%;--cols:' + cols + '"><span class="db-bar" style="left:' + l + "%;width:" + w + "%;--c:var(--p" + sl + ')" title="' + esc(pr.name) + ": " + pr.pct + '% done"><i style="width:' + pr.pct + '%"></i><em>' + pr.pct + '%</em></span></span></summary><ul class="db-inside">' + inside + "</ul></details>";
   }).join("");
-  return '<div class="db-pl-wrap"><div class="db-ph"><span>Project</span><span class="db-wk" style="--cols:' + cols + '">' + head + "</span></div>" + rows + "</div>";
+  return '<div class="db-pl-wrap"><div class="db-ph"><span>' + (m.intern ? "Intern" : "Project") + '</span><span class="db-wk" style="--cols:' + cols + '">' + head + "</span></div>" + rows + "</div>";
 }
 
 function deadlines(m) {
@@ -165,13 +169,32 @@ function activity(m) {
   return '<ol class="db-act">' + m.act.map(a => "<li><time>" + esc(nice(a.date)) + "</time><span><b>" + esc(a.who) + "</b> " + (a.where ? "on " + esc(a.where) + (a.what ? " › " + esc(a.what) : "") + ": " : "") + esc(a.text) + "</span></li>").join("") + "</ol>";
 }
 
+/* Employees / Interns switch. Added here (not in index.html). Who is an intern is set on Team access > Type. */
+let group = "employee";
+const head = document.querySelector("#dashboard .db-head"), title = head?.querySelector("h1");
+const sw = document.createElement("div");
+sw.className = "tabs-inline db-switch";
+sw.setAttribute("role", "group");
+sw.setAttribute("aria-label", "Show employees or interns");
+sw.innerHTML = '<button type="button" data-g="employee">Employees</button><button type="button" data-g="intern">Interns</button>';
+if (head) head.querySelector(".db-tools")?.prepend(sw);
+function drawSwitch() {
+  for (const b of sw.querySelectorAll("button")) b.setAttribute("aria-pressed", String(b.dataset.g === group));
+  if (title) title.textContent = group === "intern" ? "Intern dashboard" : "Dashboard";
+  const projLabel = $("project")?.parentElement?.firstChild;
+  if (projLabel && projLabel.nodeType === 3) projLabel.nodeValue = group === "intern" ? "Intern" : "Project";
+  const projAll = $("project")?.options[0];
+  if (projAll) projAll.textContent = group === "intern" ? "All interns" : "All projects";
+}
+sw.addEventListener("click", e => { const b = e.target.closest("button"); if (!b || b.dataset.g === group) return; group = b.dataset.g; $("team").value = ""; $("project").value = ""; attendanceFor = ""; draw(); });
 const fill = (sel, vals, keep) => { sel.innerHTML = sel.options[0].outerHTML + vals.map(v => '<option value="' + esc(v) + '">' + esc(v) + "</option>").join(""); sel.value = vals.includes(keep) ? keep : ""; };
 let last = null;
 function draw() {
   if (typeof state === "undefined" || !state || state.user?.role !== "admin") return;
   setOrder();
-  const f = {team:$("team").value, project:$("project").value};
-  const m = last = model(f), full = model({});
+  const f = {team:$("team").value, project:$("project").value, group};
+  const m = last = model(f), full = model({group});
+  drawSwitch();
   fill($("team"), full.teams, f.team); fill($("project"), full.allProjects, f.project);
   const t = new Date();
   $("stamp").textContent = "Updated " + pad(t.getHours()) + ":" + pad(t.getMinutes());

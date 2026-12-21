@@ -1006,7 +1006,7 @@ function drawProjectList() {
 async function refresh() {
   const next = await api("state");
   if (!next.user || !Array.isArray(next.tasks)) throw new Error("Invalid server response. Deploy the updated Code.gs web app and refresh.");
-  for (const key of ["progress","users","subtasks","commonSubtasks","projects","updates","extras","history"]) {
+  for (const key of ["progress","users","subtasks","commonSubtasks","projects","updates","extras","history","daily"]) {
     if (!Array.isArray(next[key])) next[key] = [];
   }
   state = next;
@@ -1040,6 +1040,7 @@ async function refresh() {
   window.drawOverview?.();
   window.drawDashboard?.();
   if (!admin) drawExtras();
+  drawDaily();
   renderCommonSubtasks();
   drawProjectList();
   drawMembers();
@@ -1087,6 +1088,121 @@ function manageTeams() {
   return box;
 }
 function teamOf(userId) { return state.users.find(user=>user.id===userId)?.team || ""; }
+/* ---------- Intern daily tasks ----------
+   Not projects: the admin adds a task for ONE intern (Team access > Add daily task); the intern sees it in a card at the top
+   of their Tasks screen, taps Start and Finish (the time is saved), and is told when a new task arrives. */
+const newDaily = new Set();   // task ids that were new when this page loaded, so their "New" tag stays visible
+function fmtStamp(value) {
+  if (!value) return "";
+  const [day,time] = String(value).split(" ");
+  return day === state.today ? time : fmtDay(day)+" "+time;
+}
+function dailyRow(task, canWork) {
+  const row = element("div",undefined,"daily-row");
+  const info = element("div");
+  info.append(element("strong",task.title));
+  if (newDaily.has(task.id)) info.append(element("span","New","chip extra daily-new"));
+  const meta = [fmtDay(task.assigned)];
+  if (task.started) meta.push("Started "+fmtStamp(task.started));
+  if (task.completed) meta.push("Finished "+fmtStamp(task.completed));
+  info.append(element("small",meta.join(" · ")));
+  const side = element("div",undefined,"daily-actions");
+  side.append(element("span",task.status,"chip "+task.status.toLowerCase().replace(" ","-")));
+  const go = (label,next)=>{
+    const control = button(label,async()=>{
+      control.disabled = true;
+      try { await api("daily/progress",{id:task.id,status:next}); await refresh(); }
+      catch(error) { $("#notice").textContent = error.message; control.disabled = false; }
+    });
+    side.append(control);
+  };
+  if (canWork && task.status === "Pending") go("Start","In progress");
+  if (canWork && task.status === "In progress") go("Finish","Done");
+  row.append(info,side);
+  return row;
+}
+function drawDaily() {
+  let card = $("#daily-card");
+  if (!card) {
+    card = element("div",undefined,"card daily-card");
+    card.id = "daily-card";
+    $("#tasks").insertBefore(card,$("#stats"));
+  }
+  const mine = state.user.role !== "admin" && (state.user.level === "Intern" || state.daily.length > 0);
+  card.hidden = !mine;
+  if (!mine) return;
+  const unseen = state.daily.filter(task=>!task.seen);
+  unseen.forEach(task=>newDaily.add(task.id));
+  const order = (a,b)=>a.assigned.localeCompare(b.assigned) || a.id-b.id;
+  const now = state.daily.filter(task=>task.assigned <= state.today && (task.status !== "Done" || String(task.completed).slice(0,10) === state.today)).sort(order);
+  const later = state.daily.filter(task=>task.assigned > state.today).sort(order);
+  const fresh = state.daily.filter(task=>newDaily.has(task.id)).length;
+  card.replaceChildren(element("h2","My daily tasks"),element("p","Tap Start when you begin a task and Finish when you are done. The time is saved."));
+  if (fresh) card.append(element("div","Your admin added "+fresh+" new task"+(fresh===1 ? "" : "s")+" for you.","daily-banner"));
+  if (!now.length) card.append(element("p","No tasks for today. Your admin will add them here.","empty"));
+  for (const task of now) card.append(dailyRow(task,true));
+  if (later.length) {
+    card.append(element("h3","Coming up"));
+    for (const task of later) card.append(dailyRow(task,false));
+  }
+  if (unseen.length) {
+    unseen.forEach(task=>{ task.seen = true; });
+    api("daily/seen").catch(()=>{});
+    $("#notice").textContent = "Your admin added "+unseen.length+" new daily task"+(unseen.length===1 ? "" : "s")+" for you.";
+  }
+}
+function openDaily(user) {
+  let dialog = $("#daily-dialog");
+  if (!dialog) {
+    dialog = document.createElement("dialog");
+    dialog.id = "daily-dialog";
+    dialog.innerHTML = '<form class="stack"><h2></h2><p>This task goes to this intern only. It is not a project.</p><label>Task<input name="title" maxlength="200" autocomplete="off"></label><label>Date<input type="date" name="date"></label><div class="form-error" role="alert"></div><div id="daily-recent" class="stack"></div><footer><button type="button" data-x>Close</button><button class="primary">Add task</button></footer></form>';
+    document.body.append(dialog);
+    $("[data-x]",dialog).addEventListener("click",()=>dialog.close());
+    const form = $("form",dialog);
+    form.addEventListener("input",()=>{ $(".form-error",dialog).textContent = ""; });
+    form.addEventListener("submit",async event=>{
+      event.preventDefault();
+      const error = $(".form-error",dialog), title = form.elements.title.value.trim();
+      const person = state.users.find(item=>item.id===dialog.dataset.user);
+      if (!title) { error.textContent = "Enter the task."; return; }
+      try {
+        await api("daily/add",{user_id:dialog.dataset.user,title,date:form.elements.date.value || state.today});
+        form.elements.title.value = "";
+        await refresh();
+        drawDailyRecent(dialog);
+        $("#notice").textContent = "Daily task added for "+(person?.name || "the intern")+". They will see it as new.";
+      } catch(problem) { error.textContent = problem.message; }
+    });
+  }
+  dialog.dataset.user = user.id;
+  $("h2",dialog).textContent = "Daily task for "+user.name;
+  $('input[name="title"]',dialog).value = "";
+  $('input[name="date"]',dialog).value = state.today;
+  $(".form-error",dialog).textContent = "";
+  drawDailyRecent(dialog);
+  dialog.showModal();
+}
+function drawDailyRecent(dialog) {
+  const holder = $("#daily-recent",dialog);
+  holder.replaceChildren();
+  const list = state.daily.filter(task=>task.user_id===dialog.dataset.user).sort((a,b)=>b.assigned.localeCompare(a.assigned) || b.id-a.id).slice(0,8);
+  if (!list.length) return;
+  holder.append(element("h3","Recent tasks"));
+  for (const task of list) {
+    const row = element("div",undefined,"daily-row");
+    const info = element("div");
+    info.append(element("strong",task.title),element("small",fmtDay(task.assigned)+(task.started ? " · Started "+fmtStamp(task.started) : "")+(task.completed ? " · Finished "+fmtStamp(task.completed) : "")));
+    const side = element("div",undefined,"daily-actions");
+    side.append(element("span",task.status,"chip "+task.status.toLowerCase().replace(" ","-")),button("Delete",async()=>{
+      if (!window.confirm("Delete this task for this intern?")) return;
+      try { await api("daily/delete",{user_id:task.user_id,id:task.id}); await refresh(); drawDailyRecent(dialog); }
+      catch(problem) { $(".form-error",dialog).textContent = problem.message; }
+    }));
+    row.append(info,side);
+    holder.append(row);
+  }
+}
 const teamClosed = new Set();   // team groups the admin has folded
 function drawMembers() {
   const holder = $("#member-list");
@@ -1114,7 +1230,16 @@ function drawMembers() {
       try { await api("member/team",{id:user.id,team:teamSelect.value}); await refresh(); }
       catch(error) { $("#notice").textContent=error.message; teamSelect.value = teamOf(user.id); }
     });
+    const levelSelect = element("select");
+    levelSelect.setAttribute("aria-label","Type for "+user.name);
+    levelSelect.append(new Option("Employee",""),new Option("Intern","Intern"));
+    levelSelect.value = user.level || "";
+    levelSelect.addEventListener("change",async()=>{
+      try { await api("member/level",{id:user.id,level:levelSelect.value}); await refresh(); }
+      catch(error) { $("#notice").textContent=error.message; levelSelect.value = user.level || ""; }
+    });
     const actions = element("div",undefined,"member-actions");
+    if (user.level === "Intern" && user.active) actions.append(button("Add daily task",()=>openDaily(user)));
     actions.append(button("Edit assignments",()=>openAssignments(user)),button(user.active?"Disable":"Enable",async()=>{
       try { await api("access",{id:user.id,active:!user.active}); await refresh(); }
       catch(error) { $("#notice").textContent=error.message; }
@@ -1133,10 +1258,10 @@ function drawMembers() {
         $("#notice").textContent = "Employee deleted.";
       } catch(error) { $("#notice").textContent=error.message; }
     }));
-    return [user.name,user.id,teamSelect,user.active?"Active":"Disabled",actions];
+    return [user.name,user.id,teamSelect,levelSelect,user.active?"Active":"Disabled",actions];
     });
     const holderTable = element("div");
-    table(holderTable,["Employee","User ID","Team","Access","Manage"],rows,"");
+    table(holderTable,["Employee","User ID","Team","Type","Access","Manage"],rows,"");
     box.append(holderTable);
     holder.append(box);
   }

@@ -492,3 +492,13 @@ footer{justify-content:flex-end;margin-top:4px}
 .chips .chip:not(:has(.remove-team)){padding-right:12px}
 .remove-team{min-height:0;height:20px;padding:0 8px;margin:0;border-radius:2em;font-size:11px;color:var(--bad);border-color:var(--bad);background:transparent;box-shadow:none}
 .remove-team:hover{background:var(--bad-soft)}
+
+/* Intern daily tasks */
+.daily-card{margin-bottom:16px}
+.daily-card h3,#daily-dialog h3{margin:14px 0 4px;font-size:14px}
+.daily-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}
+.daily-row small{display:block;color:var(--muted);font-size:12px;margin-top:2px}
+.daily-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.daily-new{margin-left:8px}
+.daily-banner{margin:10px 0;padding:8px 12px;border:1px solid var(--accent-line);border-radius:var(--radius);background:var(--accent-soft);font-weight:600}
+#daily-dialog form{min-width:min(480px,90vw)}
