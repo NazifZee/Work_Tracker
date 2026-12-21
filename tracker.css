@@ -513,3 +513,7 @@ footer{justify-content:flex-end;margin-top:4px}
 .daily-notes{display:grid;gap:8px;padding:0 0 12px}
 .daily-notes label{display:grid;gap:4px;font-weight:600;font-size:13px}
 .daily-notes textarea,.daily-notes input,.daily-notes select{width:100%;box-sizing:border-box;font-weight:400}
+
+#id-dialog{width:min(480px,calc(100vw - 24px));overflow-x:hidden}
+#id-dialog form{min-width:0}
+#id-dialog input{width:100%;box-sizing:border-box}

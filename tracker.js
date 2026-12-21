@@ -1089,6 +1089,38 @@ function manageTeams() {
   return box;
 }
 function teamOf(userId) { return state.users.find(user=>user.id===userId)?.team || ""; }
+/* Change a person's login ID (Team access and Interns tab). Their tasks and history move with them. */
+function openIdDialog(user) {
+  let dialog = $("#id-dialog");
+  if (!dialog) {
+    dialog = document.createElement("dialog");
+    dialog.id = "id-dialog";
+    dialog.innerHTML = '<form class="stack"><h2></h2><p>This is what they type to sign in. Their tasks, notes and attendance stay with them. They will need the new ID next time they sign in.</p><label>New login ID<input name="id" maxlength="40" autocomplete="off"></label><div class="form-error" role="alert"></div><footer><button type="button" data-x>Cancel</button><button class="primary">Change ID</button></footer></form>';
+    document.body.append(dialog);
+    const form = $("form",dialog);
+    $("[data-x]",dialog).addEventListener("click",()=>dialog.close());
+    form.addEventListener("input",()=>{ $(".form-error",dialog).textContent = ""; });
+    form.addEventListener("submit",async event=>{
+      event.preventDefault();
+      const error = $(".form-error",dialog), id = form.elements.id.value.trim();
+      const person = state.users.find(item=>item.id===dialog.dataset.user);
+      if (!/^[a-zA-Z0-9._-]{3,40}$/.test(id)) { error.textContent = "3 to 40 letters, numbers, dot, dash or underscore, no spaces."; return; }
+      if (id.toLowerCase() === dialog.dataset.user.toLowerCase()) { error.textContent = "That is already the login ID."; return; }
+      try {
+        await api("member/id",{id:dialog.dataset.user,new_id:id});
+        dialog.close();
+        await refresh();
+        $("#notice").textContent = (person?.name || "The person")+" now signs in with "+id.toLowerCase()+".";
+      } catch(problem) { error.textContent = problem.message; }
+    });
+  }
+  dialog.dataset.user = user.id;
+  $("h2",dialog).textContent = "Change login ID for "+user.name;
+  $('input[name="id"]',dialog).value = user.id;
+  $(".form-error",dialog).textContent = "";
+  dialog.showModal();
+  $('input[name="id"]',dialog).select();
+}
 /* ---------- Intern daily tasks ----------
    Not projects: the admin adds a task for ONE intern (Team access > Add daily task); the intern sees it in a card at the top
    of their Tasks screen, taps Start and Finish (the time is saved), and is told when a new task arrives. */
@@ -1282,6 +1314,7 @@ function drawMembers() {
     });
     const actions = element("div",undefined,"member-actions");
     if (user.level === "Intern" && user.active) actions.append(button("Add daily task",()=>openDaily(user)));
+    actions.append(button("Change ID",()=>openIdDialog(user)));
     actions.append(button("Edit assignments",()=>openAssignments(user)),button(user.active?"Disable":"Enable",async()=>{
       try { await api("access",{id:user.id,active:!user.active}); await refresh(); }
       catch(error) { $("#notice").textContent=error.message; }
@@ -1369,7 +1402,7 @@ function drawInterns() {
     const body = element("div",undefined,"user-body");
     const actions = element("div",undefined,"member-actions");
     if (user.active) actions.append(button("Add daily task",()=>openDaily(user)));
-    actions.append(button(user.active ? "Disable" : "Enable",async()=>{
+    actions.append(button("Change ID",()=>openIdDialog(user)),button(user.active ? "Disable" : "Enable",async()=>{
       try { await api("access",{id:user.id,active:!user.active}); await refresh(); }
       catch(error) { $("#notice").textContent = error.message; }
     }),button("Delete",async()=>{

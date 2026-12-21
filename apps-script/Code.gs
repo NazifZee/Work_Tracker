@@ -520,6 +520,22 @@ function handle_(action, d, token) {
       append_(sh, TASK_H, { Type: "Daily", ID: String(nextId_()), Subtask: title, Assigned: date, Status: "Pending", Updated: today, Seen: "" });
       return ok_();
     }
+    case "member/id": {
+      // change a person's login ID (for example when an intern joins as an employee). Their tab, tasks and history stay with them.
+      const oldId = clean_(d.id, 80), newId = lc_(clean_(d.new_id, 40));
+      const all = read_(usersSh);
+      const u = all.filter(function (r) { return r.UserID === oldId && r.Role === "employee" && Number(r.Active) >= 0; })[0];
+      if (!u) return fail_("Employee unavailable.", 404);
+      if (!/^[a-z0-9._-]{3,40}$/.test(newId) || newId === "admin") return fail_("Enter a valid login ID (3-40 letters, numbers . _ -).", 400);
+      if (newId === lc_(oldId)) return fail_("That is already the login ID.", 400);
+      if (all.some(function (r) { return lc_(r.UserID) === newId; })) return fail_("That login ID is already used.", 409);
+      u.UserID = newId; put_(usersSh, H.Users, u);
+      const logSh = sheet_("UpdateLog", H.UpdateLog);
+      read_(logSh).filter(function (r) { return r.UserID === oldId; }).forEach(function (r) { r.UserID = newId; put_(logSh, H.UpdateLog, r); });
+      const attendance = ss_().getSheetByName("Attendance");
+      if (attendance) read_(attendance).filter(function (r) { return r.UserID === oldId; }).forEach(function (r) { r.UserID = newId; put_(attendance, H.Attendance, r); });
+      return ok_();
+    }
     case "member/level": {
       const u = read_(usersSh).filter(function (r) { return r.UserID === clean_(d.id, 80) && r.Role === "employee" && Number(r.Active) >= 0; })[0];
       if (!u) return fail_("Employee unavailable.", 404);
