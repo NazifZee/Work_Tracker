@@ -1140,6 +1140,12 @@ function fmtStamp(value) {
 function dailyLate(task) {
   return task.status === "Done" ? String(task.completed).slice(0,10) > task.assigned : state.today > task.assigned;
 }
+/* Days a daily task took: from the day it was set for to the day it was finished (or today), counting both days. */
+function dailyDays(task) {
+  const end = task.status === "Done" ? String(task.completed).slice(0,10) || task.assigned : state.today;
+  return Math.max(0,dayDiff(task.assigned,end)+1);   // 0 = set for a future date
+}
+const dailyDaysText = days => days+" day"+(days===1 ? "" : "s");
 const dailyDraft = new Map();   // typed-but-unsaved note and late reason per task, so a refresh does not wipe them
 function dailyRow(task, canWork) {
   const holder = element("div",undefined,"daily-item");
@@ -1371,10 +1377,11 @@ function internTaskRow(task) {
   const info = element("div");
   info.append(element("strong",task.title),element("small",fmtDay(task.assigned)+(task.started ? " · Started "+fmtStamp(task.started) : "")+(task.completed ? " · Finished "+fmtStamp(task.completed) : "")));
   if (task.note) info.append(element("small","Note: "+task.note));
-  if (task.delay_reason) info.append(element("small","Late because: "+task.delay_reason+(task.delay_note ? " – "+task.delay_note : "")));
+  if (task.delay_reason) info.append(element("small","Reason: "+task.delay_reason+(task.delay_note ? " – "+task.delay_note : "")));
   const side = element("div",undefined,"daily-actions");
   side.append(element("span",task.status,"chip "+task.status.toLowerCase().replace(" ","-")));
-  if (dailyLate(task)) side.append(element("span","Late","chip late"));
+  const days = dailyDays(task);
+  if (days) side.append(element("span",task.status === "Done" ? "Took "+dailyDaysText(days) : "Day "+days,"chip"));
   side.append(button("Delete",async()=>{
     if (!window.confirm("Delete this task for this intern?")) return;
     try { await api("daily/delete",{user_id:task.user_id,id:task.id}); await refresh(); }
@@ -1403,8 +1410,6 @@ function drawInterns() {
       const count = tasks.filter(task=>task.status===label).length;
       if (count) chips.append(element("span",label+" "+count,"chip "+label.toLowerCase().replace(" ","-")));
     }
-    const late = tasks.filter(task=>task.status!=="Done" && task.assigned < state.today).length;
-    if (late) chips.append(element("span","Late "+late,"chip late"));
     const initials = user.name.trim().split(/\s+/).map(part=>part[0]).join("").slice(0,2).toUpperCase();
     const summary = element("summary");
     summary.append(element("span",initials,"avatar"),title,chips);

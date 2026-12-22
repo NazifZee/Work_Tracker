@@ -92,6 +92,7 @@ Reports tabs and Project progress card (`#rt-progress`, `#progress-card`, `#pg-*
 - Delay reason is entered only on the Tasks screen (read-only in reports).
 
 ## 10. Change log (newest first; add a line for every change)
+- 2026-12-22: Interns tab (admin and mentor) no longer says "Late": each task shows "Took N days" (finished) or "Day N" (open), counted from the task date (calendar days, both ends); "Late because" is now "Reason". Intern screen unchanged. File: `tracker.js`.
 - 2026-12-21: Several mentors per intern (Mentor column holds a comma list; tick-list UI). Files: `Code.gs` (+ copy), `tracker.js`, `tracker.css`. Code.gs needs a new version deploy.
 - 2026-12-21: Mentors: `Users.Mentor`, `member/mentor`, employees can add/delete daily tasks for their own interns, `state.interns`, Interns tab for mentors, Mentor dropdown. Files: `Code.gs` (+ copy), `tracker.js`. Code.gs needs a new version deploy.
 - 2026-12-21: Change login ID (`member/id`, Change ID button + dialog). Files: `Code.gs` (+ copy), `tracker.js`, `tracker.css`. Code.gs needs a new version deploy.
