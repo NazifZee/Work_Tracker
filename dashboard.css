@@ -157,3 +157,7 @@
 /* Employees / Interns switch */
 .db-switch{align-self:end;margin-bottom:0}
 .db-switch button{min-height:36px}
+
+/* hold = empty space in the planner bar */
+.db-hold{position:absolute;top:50%;height:42px;margin-top:-21px;z-index:1;background:linear-gradient(var(--muted),var(--muted)) center/100% 1px no-repeat,var(--panel)}
+.db-prow[open]>summary .db-hold{background-color:var(--raised)}

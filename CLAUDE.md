@@ -58,6 +58,9 @@ Claude reads this file at the start of every session. **Keep it current:** whene
 - `state_()` returns: tasks, progress (per leaf subtask with dates, est, due, phase, delay), assignmentTasks, users (with team), subtasks, commonSubtasks, projects, updates, extras, history, teams.
 
 ## 5. Frontend behaviour (`tracker.js`)
+- **Delete project:** `project/delete` removes it from Project List and purges its Task/Subtask rows and their UpdateLog notes from every employee tab. `state_` gives the admin `leftovers` (projects on employee rows but not in Project List); the Projects page lists them with **Erase**.
+- **Hold / Resume:** employee only, per project (`task/hold` {id, hold}); Task row column `Holds` = `from>to,from>` (blank to = still held; to = resume day). Working days on hold move the due dates (`dueWithHolds_`), updates are blocked while held, tasks/progress carry `holds`, `on_hold`. The Dashboard planner leaves a gap (`holdGaps`) only when everyone with open work on that project is on hold.
+- **Undo finish:** admin or mentor, `daily/reopen` {user_id, id, note}: Done task goes back to In progress; column `ReopenNote` is shown to the intern and cleared when finished again.
 - **Projects page:** each project is a collapsed card (click header to open); inside, 3 phase accordions (01 R&D, 02 Art team, 03 Development team); subtasks with children are clickable bars; + Sub / Edit / Delete; Expand all / Collapse all. Common subtask library has phase tabs, "Add to library" (comma-separated) and x to remove.
 - **Reports > Project progress:** project > phase > employee > subtask rows (Assigned, Started, Done, Due, Est, Timing). Everything starts **collapsed**. Click a subtask for dated notes, extra work and delay reason. Project bar shows Assigned / Started / Done. Old subtasks without saved dates fall back to task dates, then last update (`fillStepDates`). Employees also get a "By day" view. The old daily/monthly report is the second tab.
 - **Tasks (employee):** subtask editor shows due date; late subtasks show a required "Why is this late?" reason.
@@ -92,6 +95,7 @@ Reports tabs and Project progress card (`#rt-progress`, `#progress-card`, `#pg-*
 - Delay reason is entered only on the Tasks screen (read-only in reports).
 
 ## 10. Change log (newest first; add a line for every change)
+- 2026-12-22: Project delete now erases employee rows and notes (plus Erase list for earlier deleted projects); Hold / Resume per employee project with gap on the Dashboard planner; Undo finish on intern daily tasks. Files: `Code.gs` (+ copy), `tracker.js`, `dashboard.js`, `dashboard.css`, `overview.js`. Code.gs needs a new version deploy.
 - 2026-12-22: Interns tab (admin and mentor) no longer says "Late": each task shows "Took N days" (finished) or "Day N" (open), counted from the task date (calendar days, both ends); "Late because" is now "Reason". Intern screen unchanged. File: `tracker.js`.
 - 2026-12-21: Several mentors per intern (Mentor column holds a comma list; tick-list UI). Files: `Code.gs` (+ copy), `tracker.js`, `tracker.css`. Code.gs needs a new version deploy.
 - 2026-12-21: Mentors: `Users.Mentor`, `member/mentor`, employees can add/delete daily tasks for their own interns, `state.interns`, Interns tab for mentors, Mentor dropdown. Files: `Code.gs` (+ copy), `tracker.js`. Code.gs needs a new version deploy.

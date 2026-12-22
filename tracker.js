@@ -98,6 +98,7 @@ function table(container, headers, rows, empty) {
   container.append(scroll);
 }
 function status(task) {
+  if (task.on_hold) return "On hold";
   return task.status === "Pending" && task.due && task.due < state.today ? "Delayed" : task.status;
 }
 function tag(label) {
@@ -437,6 +438,15 @@ function drawBatch() {
     panel.id = "task-editor-"+task.id;
     panel.append(element("legend",(task.project || task.name)+" · "+task.employee),element("p","Saved status: "+status(task)));
     const steps = state.progress.filter(step=>step.task_id===task.id && (state.user.role !== "admin" || !$("#subtask-filter").value || String(step.id)===$("#subtask-filter").value));
+    if (task.on_hold) {
+      panel.append(element("p","This project is on hold. Press Resume under Hold and resume to update it."),button("Remove selection",()=>{
+        selected.delete(task.id);
+        drawTasks();
+        drawBatch();
+      }));
+      fields.append(panel);
+      continue;
+    }
     if (steps.length) {
       if (!Object.hasOwn(draft.activities,"Done")) panel.append(subtaskEditor(task,draft,steps));
       const choices = element("div",undefined,"editor-actions project-status");
@@ -624,6 +634,7 @@ function fillStepDates(step) {
   return step;
 }
 function stepTiming(step) {
+  if (step.on_hold && !step.completed) return {cls:"pending",text:"On hold"};
   if (!step.due) return null;
   if (step.completed) {
     const late = dayDiff(step.due,step.completed);
@@ -666,6 +677,7 @@ function reportStepRow(step, admin) {
     const entries = stepEntries(step);
     if (!entries.length) panel.append(element("p","No notes saved for this subtask yet.","empty"));
     for (const entry of entries) panel.append(noteLine(entry.date,entry.kind,entry.text));
+    if (step.holds?.length) panel.append(element("p","On hold: "+step.holds.map(([from,to])=>fmtDay(from)+" → "+(to ? fmtDay(to) : "not resumed yet")).join(", ")));
     if (timing?.late) {
       const why = element("div",undefined,"rp-why"+(step.delay_reason ? "" : " missing"));
       why.append(element("strong",step.delay_reason ? "Reason for delay: " : "No reason for the delay added yet."));
@@ -982,6 +994,23 @@ function drawProjectList() {
   const projectList = $("#project-list");
   projectList.replaceChildren();
   if (!state.projects.length) projectList.append(element("p","No projects yet.","empty"));
+  if (state.leftovers.length) {
+    // projects deleted before, whose tasks are still on employee sheets
+    const box = element("div",undefined,"card daily-card");
+    box.append(element("h3","Deleted projects still on employee sheets"));
+    for (const name of state.leftovers) {
+      const row = element("div",undefined,"daily-row");
+      const erase = button("Erase",async()=>{
+        if (!window.confirm("Erase "+name+" from every employee? Their tasks, progress and notes for it are removed. This cannot be undone here.")) return;
+        try { await api("project/delete",{name}); await refresh(); $("#notice").textContent = name+" erased."; }
+        catch(error) { $("#notice").textContent = error.message; }
+      });
+      erase.classList.add("danger");
+      row.append(element("strong",name),erase);
+      box.append(row);
+    }
+    projectList.append(box);
+  }
   for (const project of state.projects) {
     const card = element("div",undefined,"project-card");
     const count = leafCount(state.subtasks.filter(step=>step.project===project.name));
@@ -989,7 +1018,7 @@ function drawProjectList() {
     title.append(element("strong",project.name),element("small",count+" subtask"+(count===1?"":"s")+" in 3 phases"));
     const head = element("div",undefined,"project-head");
     head.append(title,button("Delete project",async()=>{
-      if (!window.confirm("Delete "+project.name+"? Existing assignments will stay in the tracker.")) return;
+      if (!window.confirm("Delete "+project.name+"? It is also removed from every employee: their tasks, progress and notes for it. This cannot be undone here.")) return;
       try {
         await api("project/delete",{name:project.name});
         await refresh();
@@ -1006,7 +1035,7 @@ function drawProjectList() {
 async function refresh() {
   const next = await api("state");
   if (!next.user || !Array.isArray(next.tasks)) throw new Error("Invalid server response. Deploy the updated Code.gs web app and refresh.");
-  for (const key of ["progress","users","subtasks","commonSubtasks","projects","updates","extras","history","daily","interns"]) {
+  for (const key of ["progress","users","subtasks","commonSubtasks","projects","updates","extras","history","daily","interns","leftovers"]) {
     if (!Array.isArray(next[key])) next[key] = [];
   }
   state = next;
@@ -1047,6 +1076,7 @@ async function refresh() {
   window.drawDashboard?.();
   if (!admin) drawExtras();
   drawDaily();
+  drawHolds();
   renderCommonSubtasks();
   drawProjectList();
   drawMembers();
@@ -1161,6 +1191,7 @@ function dailyRow(task, canWork) {
   side.append(element("span",task.status,"chip "+task.status.toLowerCase().replace(" ","-")));
   row.append(info,side);
   holder.append(row);
+  if (task.reopen_note && task.status !== "Done") holder.append(element("div","Reopened, please check again: "+task.reopen_note,"daily-banner"));
   if (!canWork) return holder;
   const draft = dailyDraft.get(task.id) || {note:task.note || "",reason:task.delay_reason || "",detail:task.delay_note || ""};
   dailyDraft.set(task.id,draft);
@@ -1206,6 +1237,34 @@ function dailyRow(task, canWork) {
   area.append(buttons,message);
   holder.append(area);
   return holder;
+}
+/* Employee: put a project on hold when other work comes in, and resume it later. */
+function drawHolds() {
+  let card = $("#hold-card");
+  if (!card) {
+    card = element("div",undefined,"card daily-card");
+    card.id = "hold-card";
+    $("#tasks").insertBefore(card,$("#stats"));
+  }
+  const open = state.user.role === "admin" ? [] : state.tasks.filter(task=>task.status !== "Done" && task.user_id === state.user.id);
+  card.hidden = !open.length;
+  card.replaceChildren(element("h2","Hold and resume"),element("p","Other work came in? Put a project on hold. Hold days are not counted as late."));
+  for (const task of open) {
+    const row = element("div",undefined,"daily-row");
+    const info = element("div");
+    const since = task.on_hold ? task.holds[task.holds.length-1][0] : "";
+    info.append(element("strong",(task.project || task.name)+(task.round>1 ? " · Round "+task.round : "")),element("small",task.on_hold ? "On hold since "+fmtDay(since) : task.status));
+    const control = button(task.on_hold ? "Resume" : "Hold",async()=>{
+      control.disabled = true;
+      try {
+        await api("task/hold",{id:task.id,hold:!task.on_hold});
+        await refresh();
+        $("#notice").textContent = task.on_hold ? "Resumed." : "Put on hold.";
+      } catch(error) { $("#notice").textContent = error.message; control.disabled = false; }
+    });
+    row.append(info,control);
+    card.append(row);
+  }
 }
 function drawDaily() {
   let card = $("#daily-card");
@@ -1382,6 +1441,13 @@ function internTaskRow(task) {
   side.append(element("span",task.status,"chip "+task.status.toLowerCase().replace(" ","-")));
   const days = dailyDays(task);
   if (days) side.append(element("span",task.status === "Done" ? "Took "+dailyDaysText(days) : "Day "+days,"chip"));
+  if (task.reopen_note && task.status !== "Done") info.append(element("small","Reopened: "+task.reopen_note));
+  if (task.status === "Done") side.append(button("Undo finish",async()=>{
+    const note = window.prompt("Reopen this task. What should the intern fix or check? (optional)","");
+    if (note === null) return;
+    try { await api("daily/reopen",{user_id:task.user_id,id:task.id,note}); await refresh(); $("#notice").textContent = "Task reopened."; }
+    catch(error) { $("#notice").textContent = error.message; }
+  }));
   side.append(button("Delete",async()=>{
     if (!window.confirm("Delete this task for this intern?")) return;
     try { await api("daily/delete",{user_id:task.user_id,id:task.id}); await refresh(); }

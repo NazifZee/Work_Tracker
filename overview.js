@@ -36,7 +36,7 @@ function build(st, f) {
     const last = String(p.updated || p.started || p.assigned || "").slice(0, 10);
     const done = p.status === "Done" || tasks.get(p.task_id)?.status === "Done";
     return {...p, last, done, overdue:!done && !!p.due && p.due < today, delayed:!done && p.status === "Delayed",
-      stalled:!done && p.status === "In progress" && !!last && wdDiff(last, today) >= 3};
+      stalled:!done && !p.on_hold && p.status === "In progress" && !!last && wdDiff(last, today) >= 3};
   });
   const team = u => u.team || "No team";
   const keepUser = u => (!f.team || team(u) === f.team) && (!f.q || lc(u.name).includes(lc(f.q)) || lc(u.id).includes(lc(f.q)));

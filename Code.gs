@@ -27,7 +27,7 @@ const H = {
 const PL = "Project List";
 const PHASES = ["R&D", "Art", "Development"];
 const DELAY_REASONS = ["Waiting on feedback or approval", "Waiting on assets or files", "Scope or concept change", "Technical issue", "Not enough people or time", "Underestimated the work", "Other"];
-const TASK_H = ["Type", "ID", "Project", "Subtask", "Assigned", "Due", "Status", "Started", "Completed", "Updated", "Notes", "TaskID", "AssignedSubtasks", "Removed", "DelayReason", "DelayNote", "Seen"];
+const TASK_H = ["Type", "ID", "Project", "Subtask", "Assigned", "Due", "Status", "Started", "Completed", "Updated", "Notes", "TaskID", "AssignedSubtasks", "Removed", "DelayReason", "DelayNote", "Seen", "Holds", "ReopenNote"];
 // Intern daily tasks live in the intern's own tab as Type = "Daily" rows (Subtask = the task, Started/Completed = "yyyy-MM-dd HH:mm").
 // They are not projects: nothing else in this file reads Type "Daily".
 function stamp_() { return Utilities.formatDate(new Date(), TZ, "yyyy-MM-dd HH:mm"); }
@@ -56,7 +56,42 @@ function mentorIds_(users, v) {
     if (out.indexOf(m.UserID) < 0) out.push(m.UserID);
   }
   return out.slice(0, 10).join(",");
-}function hasEst_(v) { return v !== undefined && v !== null && String(v) !== ""; }
+}
+/* Hold periods of a project (Task row, Holds column): "from>to,from>" ; a blank "to" = still on hold. "to" is the day work resumed. */
+function holds_(v) { return String(v || "").split(",").map(function (x) { const p = x.split(">"); return { from: p[0] || "", to: p[1] || "" }; }).filter(function (h) { return h.from; }); }
+function holdText_(list) { return list.map(function (h) { return h.from + ">" + h.to; }).join(","); }
+function onHold_(task) { return task.Status !== "Done" && holds_(task.Holds).some(function (h) { return !h.to; }); }
+/** Mon-Fri days from `from` (counted) to `to` (not counted) */
+function workdaysBetween_(from, to) {
+  const d = new Date(from + "T00:00:00Z"), end = new Date(to + "T00:00:00Z");
+  let n = 0;
+  for (let i = 0; d < end && i < 2000; i++) { const w = d.getUTCDay(); if (w !== 0 && w !== 6) n++; d.setUTCDate(d.getUTCDate() + 1); }
+  return n;
+}
+/** hold days are not counted as late: a hold that began on or before the due date moves the due date forward */
+function dueWithHolds_(due, task, today) {
+  const end = task.Status === "Done" ? (task.Completed || today) : today;
+  holds_(task.Holds).forEach(function (h) { if (due && h.from <= due) due = addWorkdays_(due, workdaysBetween_(h.from, h.to || end)); });
+  return due;
+}
+/** removes one project's task and subtask rows, and their notes, from every employee tab; returns how many rows went */
+function purgeProject_(users, name) {
+  const key = lc_(name), ss = ss_(), logSh = sheet_("UpdateLog", H.UpdateLog), log = read_(logSh), gone = [];
+  let count = 0;
+  users.filter(function (u) { return u.Role === "employee"; }).forEach(function (u) {
+    const sh = ss.getSheetByName(u.SheetName);
+    if (!sh) return;
+    const del = read_(sh).filter(function (r) { return (r.Type === "Task" || r.Type === "Subtask") && lc_(r.Project) === key; });
+    if (!del.length) return;
+    const ids = del.filter(function (r) { return r.Type === "Task"; }).map(function (r) { return r.ID; });
+    log.forEach(function (r) { if (r.UserID === u.UserID && r.TaskID && ids.indexOf(r.TaskID) >= 0) gone.push(r); });
+    deleteRows_(sh, del);
+    count += del.length;
+  });
+  if (gone.length) deleteRows_(logSh, gone);
+  return count;
+}
+function hasEst_(v) { return v !== undefined && v !== null && String(v) !== ""; }
 function phase_(v) { return PHASES.indexOf(v) >= 0 ? v : "Development"; }
 /** adds any missing column headers to an existing tab (older sheets get the new columns automatically) */
 function ensureHeaders_(sh, headers) {
@@ -300,6 +335,7 @@ function handle_(action, d, token) {
       return rows.filter(function (r) { return r.Type === "Task" && r.ID === String(Number(it.id)); })[0];
     });
     if (targets.some(function (t) { return !t || t.Removed === "1"; })) return fail_("One or more tasks are unavailable.", 404);
+    if (targets.some(onHold_)) return fail_("This project is on hold. Press Resume first.", 400);
     const log = sheet_("UpdateLog", H.UpdateLog);
     list.forEach(function (it, i) {
       const t = targets[i], pending = (it.pending || "").trim(), note = it.note.trim();
@@ -324,9 +360,10 @@ function handle_(action, d, token) {
     const sh = userSheet_(me), rows = read_(sh);
     const task = rows.filter(function (r) { return r.Type === "Task" && r.ID === String(Number(d.task_id)); })[0];
     if (!sub || !task || task.Removed === "1" || lc_(task.Project) !== lc_(sub.Project) || !assignedSubtask_(task, sub.SubtaskID)) return fail_("Subtask unavailable.", 404);
+    if (onHold_(task)) return fail_("This project is on hold. Press Resume first.", 400);
     const prev = rows.filter(function (r) { return r.Type === "Subtask" && subKey_(rows, r) === sub.SubtaskID + "|" + task.ID; })[0];
     // timing: due date = assigned date + estimate (working days); a reason is needed when the work runs past it
-    const due = hasEst_(sub.Est) && task.Assigned ? addWorkdays_(task.Assigned, sub.Est) : "";
+    const due = hasEst_(sub.Est) && task.Assigned ? dueWithHolds_(addWorkdays_(task.Assigned, sub.Est), task, (prev && prev.Completed) || today) : "";
     const doneOn = status === "Done" ? ((prev && prev.Completed) || today) : "";
     const isLate = !!due && status !== "Pending" && (status === "Done" ? doneOn : today) > due;
     const reason = typeof d.delay_reason === "string" && DELAY_REASONS.indexOf(d.delay_reason) >= 0 ? d.delay_reason : "";
@@ -358,6 +395,25 @@ function handle_(action, d, token) {
     return ok_();
   }
 
+  if (action === "task/hold") {
+    // the employee puts one of their projects on hold (other work came in) or resumes it
+    if (admin) return fail_("Only employees can put their work on hold.", 403);
+    const sh = userSheet_(me);
+    const t = read_(sh).filter(function (r) { return r.Type === "Task" && r.ID === String(Number(d.id)) && r.Removed !== "1"; })[0];
+    if (!t) return fail_("Project unavailable.", 404);
+    if (t.Status === "Done") return fail_("This project is already done.", 400);
+    const list = holds_(t.Holds), last = list[list.length - 1], open = last && !last.to;
+    if (d.hold === true) {
+      if (open) return fail_("It is already on hold.", 400);
+      if (last && last.to === today) last.to = ""; else list.push({ from: today, to: "" });
+    } else {
+      if (!open) return fail_("It is not on hold.", 400);
+      if (last.from === today) list.pop(); else last.to = today;
+    }
+    t.Holds = holdText_(list); t.Updated = today; put_(sh, TASK_H, t);
+    return ok_();
+  }
+
   if (action === "daily/progress" || action === "daily/seen") {
     if (admin) return fail_("Only employees can update their daily tasks.", 403);
     const sh = userSheet_(me), rows = read_(sh).filter(function (r) { return r.Type === "Daily" && r.Removed !== "1"; });
@@ -380,6 +436,7 @@ function handle_(action, d, token) {
     if (status === "Done" && late && !reason) return fail_("This task is past its date (" + t.Assigned + "). Pick a reason for the delay.", 400);
     t.Status = status; t.Started = started; t.Completed = completed; t.Updated = today; t.Seen = "1";
     if (typeof d.note === "string") t.Notes = clean_(d.note, 1000);
+    if (status === "Done") t.ReopenNote = "";
     t.DelayReason = reason;
     if (typeof d.delay_note === "string") t.DelayNote = clean_(d.delay_note, 300);
     put_(sh, TASK_H, t);
@@ -395,11 +452,19 @@ function handle_(action, d, token) {
     return ok_();
   }
 
-  if (action === "daily/add" || action === "daily/delete") {
+  if (action === "daily/add" || action === "daily/delete" || action === "daily/reopen") {
     // the admin can set a daily task for any intern; an employee only for the interns they mentor
     const u = read_(sheet_("Users", H.Users)).filter(function (r) { return r.UserID === clean_(d.user_id, 80) && r.Role === "employee" && Number(r.Active) >= 0; })[0];
     if (!u || (!admin && (mentorList_(u.Mentor).indexOf(me.id) < 0 || level_(u.Level) !== "Intern"))) return fail_("Employee unavailable.", 404);
     const sh = userSheet_(u);
+    if (action === "daily/reopen") {
+      // undo "finished": the work was not really done or needs changes
+      const t = read_(sh).filter(function (r) { return r.Type === "Daily" && r.ID === String(Number(d.id)) && r.Removed !== "1"; })[0];
+      if (!t) return fail_("Daily task unavailable.", 404);
+      if (t.Status !== "Done") return fail_("Only a finished task can be undone.", 400);
+      t.Status = "In progress"; t.Completed = ""; t.ReopenNote = clean_(d.note, 300) || "Please check this again."; t.Updated = today;
+      put_(sh, TASK_H, t); return ok_();
+    }
     if (action === "daily/delete") {
       const t = read_(sh).filter(function (r) { return r.Type === "Daily" && r.ID === String(Number(d.id)) && r.Removed !== "1"; })[0];
       if (!t) return fail_("Daily task unavailable.", 404);
@@ -435,9 +500,13 @@ function handle_(action, d, token) {
       return ok_();
     }
     case "project/delete": {
-      const p = findProject(clean_(d.name, 100));
-      if (!p) return fail_("Project unavailable.", 404);
-      deleteRows_(plSh, [p].concat(rowsOf_("Subtask").filter(function (r) { return lc_(r.Project) === lc_(p.Project); })));
+      // also erases it from the employee tabs; works for a project deleted earlier whose rows are still there
+      const name = clean_(d.name, 100);
+      if (!name || lc_(name) === "others") return fail_("Project unavailable.", 404);
+      const p = findProject(name);
+      const erased = purgeProject_(read_(usersSh), name);
+      if (!p && !erased) return fail_("Project unavailable.", 404);
+      if (p) deleteRows_(plSh, [p].concat(rowsOf_("Subtask").filter(function (r) { return lc_(r.Project) === lc_(p.Project); })));
       return ok_();
     }
     case "common-subtask": {
@@ -834,6 +903,8 @@ function state_(me, today) {
   const targets = admin ? users.filter(function (u) { return u.Role === "employee"; }) : users.filter(function (u) { return u.UserID === me.id; }).concat(mentees);
   const tasks = [], progress = [], assignmentTasks = [], daily = [], ss = ss_();
   const dailyFrom = Utilities.formatDate(new Date(Date.now() - 45 * 86400000), TZ, "yyyy-MM-dd");   // keep the reply small: last 45 days + anything unfinished
+  const known = {}, leftovers = [];
+  pl.forEach(function (r) { if (r.Type === "Project") known[lc_(r.Project)] = true; });
   targets.forEach(function (u) {
     const sh = ss.getSheetByName(u.SheetName);
     if (!sh) return;
@@ -842,7 +913,12 @@ function state_(me, today) {
     rows.forEach(function (r) {
       if (r.Type !== "Daily" || r.Removed === "1" || (r.Assigned < dailyFrom && r.Status === "Done")) return;
       daily.push({ id: Number(r.ID), user_id: u.UserID, employee: u.Name, title: r.Subtask, assigned: r.Assigned, status: STATUSES.indexOf(r.Status) >= 0 ? r.Status : "Pending",
-        started: r.Started, completed: r.Completed, seen: r.Seen === "1", note: r.Notes, delay_reason: r.DelayReason, delay_note: r.DelayNote });
+        started: r.Started, completed: r.Completed, seen: r.Seen === "1", note: r.Notes, delay_reason: r.DelayReason, delay_note: r.DelayNote, reopen_note: r.ReopenNote || "" });
+    });
+    if (admin) rows.forEach(function (r) {   // projects deleted earlier whose rows are still on employee tabs
+      if (r.Type !== "Task") return;
+      const k = lc_(r.Project);
+      if (k && k !== "others" && !known[k]) { known[k] = true; leftovers.push(r.Project); }
     });
     if (!admin && u.UserID !== me.id) return;   // a mentor sees only the daily tasks and logs of their interns, nothing else
     rows.filter(function (r) { return r.Type === "Task" && lc_(r.Project) !== "others"; })   // "Others" is not a project: extra work is logged separately
@@ -853,13 +929,14 @@ function state_(me, today) {
       if (admin) assignmentTasks.push({id:id,user_id:u.UserID,project:r.Project,round:counts[k],removed:r.Removed === "1",status:r.Status,
         subtasks:leaves.filter(function (s) { return lc_(s.Project) === k && assignedSubtask_(r,s.SubtaskID); }).map(function (s) { return String(s.SubtaskID); })});
       if (r.Removed === "1") return;
-      tasks.push({ id: id, name: r.Project, user_id: u.UserID, due: r.Due, status: STATUSES.indexOf(r.Status) >= 0 ? r.Status : "Pending", note: r.Notes,
+      const holds = holds_(r.Holds).map(function (h) { return [h.from, h.to]; }), held = onHold_(r);
+      tasks.push({ id: id, name: r.Project, user_id: u.UserID, holds: holds, on_hold: held, due: dueWithHolds_(r.Due, r, today), status: STATUSES.indexOf(r.Status) >= 0 ? r.Status : "Pending", note: r.Notes,
         project: r.Project, started: r.Started, completed: r.Completed, updated: r.Updated, assigned: r.Assigned, employee: u.Name, round: counts[k] });
       leaves.forEach(function (s) {
         if (lc_(s.Project) !== lc_(r.Project) || !assignedSubtask_(r, s.SubtaskID)) return;
         const p = saved[s.SubtaskID + "|" + id];
-        const due = hasEst_(s.Est) && r.Assigned ? addWorkdays_(r.Assigned, s.Est) : "";
-        progress.push({ id: Number(s.SubtaskID), name: pathOf(s), task_id: id, status: p && p.Status ? p.Status : "Pending", note: p ? p.Notes : "", updated: p ? p.Updated : "",
+        const due = hasEst_(s.Est) && r.Assigned ? dueWithHolds_(addWorkdays_(r.Assigned, s.Est), r, (p && p.Completed) || today) : "";
+        progress.push({ holds: holds, on_hold: held && !(p && p.Status === "Done"), id: Number(s.SubtaskID), name: pathOf(s), task_id: id, status: p && p.Status ? p.Status : "Pending", note: p ? p.Notes : "", updated: p ? p.Updated : "",
           user_id: u.UserID, employee: u.Name, project: r.Project, round: counts[k], phase: s.Phase, est: hasEst_(s.Est) ? Number(s.Est) : null, assigned: r.Assigned || "", due: due,
           started: p ? p.Started : "", completed: p ? p.Completed : "", delay_reason: p ? p.DelayReason : "", delay_note: p ? p.DelayNote : "" });
       });
@@ -869,7 +946,7 @@ function state_(me, today) {
   const byName = function (k) { return function (a, b) { return lc_(a[k]).localeCompare(lc_(b[k])); }; };
   const out = {
     assignmentVersion: 2, assignmentTasks: assignmentTasks, user: { id: me.id, name: me.name, role: me.role, level: me.level || "" }, today: today, daily: daily, tasks: tasks, progress: progress,
-    users: [], interns: [], subtasks: [], commonSubtasks: [], projects: [], updates: [], extras: [], history: [], teams: [],
+    users: [], interns: [], leftovers: leftovers, subtasks: [], commonSubtasks: [], projects: [], updates: [], extras: [], history: [], teams: [],
   };
   const log = read_(sheet_("UpdateLog", H.UpdateLog));
   out.history = log.filter(function (r) { return r.Status === "Note" && r.SubtaskID && (admin || r.UserID === me.id); })

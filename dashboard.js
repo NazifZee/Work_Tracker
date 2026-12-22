@@ -25,7 +25,7 @@ const swatch = (name, big) => '<span class="sw p' + slot(name) + (big ? " lg" : 
 window.projectSwatch = (name) => { setOrder(); return {slot:slot(name), code:code(name)}; };
 
 const STATUS = {Pending:["pending","Pending","--s-pending"], "In progress":["progress","In progress","--s-progress"], Done:["done","Done","--s-done"], Delayed:["delayed","Delayed","--s-delayed"]};
-const chip = p => p.overdue ? '<span class="tag db-late">Past due</span>' : '<span class="tag ' + (STATUS[p.status]?.[0] === "progress" ? "in progress" : lc(p.status)) + '">' + esc(p.status || "Pending") + "</span>";
+const chip = p => p.on_hold ? '<span class="tag pending">On hold</span>' : p.overdue ? '<span class="tag db-late">Past due</span>' : '<span class="tag ' + (STATUS[p.status]?.[0] === "progress" ? "in progress" : lc(p.status)) + '">' + esc(p.status || "Pending") + "</span>";
 
 let attendanceToday = null, attendanceFor = "";
 
@@ -45,7 +45,8 @@ function model(f) {
     const o = {...p, user_id:p.user_id ?? t.user_id, employee:p.employee ?? t.employee, project:p.project ?? t.project, due:day(p.due ?? t.due), assigned:day(p.assigned ?? t.assigned)};
     o.done = o.status === "Done" || t.status === "Done";
     o.doneOn = o.done ? day(o.completed || o.updated || t.completed) : "";
-    o.overdue = !o.done && !!o.due && o.due < today;
+    o.on_hold = !o.done && !!o.on_hold;
+    o.overdue = !o.done && !o.on_hold && !!o.due && o.due < today;
     o.last = day(o.updated || o.started || o.assigned);
     return o;
   }).filter(p => ids.has(p.user_id) && (!f.project || lc(p.project) === lc(f.project)));
@@ -121,6 +122,21 @@ function throughput(m) {
   return '<svg viewBox="0 -14 ' + W + ' ' + (H + 34) + '" role="img" aria-label="Subtasks completed per week, last 8 weeks: ' + m.weeks.map(w => nice(w.start) + " " + w.n).join(", ") + '" class="db-chart">' + bars + "</svg>";
 }
 
+/* Days when everyone still working on a project had it on hold, as [start,end) slices inside the bar. An open hold leaves the rest of the bar empty. */
+function holdGaps(pr, from, to) {
+  const who = new Map();
+  for (const p of pr.open) { if (!who.has(p.user_id)) who.set(p.user_id, []); who.get(p.user_id).push(p.holds || []); }
+  if (!who.size) return [];
+  const held = d => [...who.values()].every(list => list.every(holds => holds.some(([a, b]) => d >= a && (!b || d < b))));
+  const gaps = [];
+  for (let d = from, start = "", i = 0; i <= 120; i++, d = addD(d, 1)) {
+    const on = d < to && held(d);
+    if (on && !start) start = d;
+    if (!on && start) { gaps.push([start, d]); start = ""; }
+    if (d >= to) break;
+  }
+  return gaps;
+}
 function planner(m) {
   if (!m.projects.length) return '<p class="db-empty">' + (m.intern ? "No daily tasks yet." : "No projects match.") + "</p>";
   const t = m.today, starts = m.projects.map(p => p.start || t).sort(), ends = m.projects.map(p => p.end || addD(t, 14)).sort();
@@ -134,7 +150,7 @@ function planner(m) {
     const s = pr.start || t, e = pr.end || addD(t, 14), l = x(s), w = Math.max(3, x(addD(e, 1)) - l), sl = slot(pr.name);
     const meta = plural(pr.people.length, "person", "people") + " · " + (pr.state === "done" ? "all " + pr.n + " done" : (pr.end ? "ends " + nice(pr.end) : "no due date") + (lab[pr.state] ? " · " + lab[pr.state] : ""));
     const inside = pr.open.length ? pr.open.slice().sort((a, b) => String(a.due || "9").localeCompare(String(b.due || "9"))).slice(0, 12).map(p => "<li><span>" + esc(p.name) + "</span><small>" + esc(p.employee || "") + "</small>" + chip(p) + "<em>" + (p.due ? esc(dueTxt(p.due, t)) : "no due date") + "</em></li>").join("") + (pr.open.length > 12 ? "<li><small>and " + (pr.open.length - 12) + " more</small></li>" : "") : "<li><small>All subtasks are done.</small></li>";
-    return '<details data-p="' + esc(pr.name) + '" class="db-prow ' + pr.state + '"' + '><summary><span class="db-pl"><b>' + swatch(pr.name) + '<span class="db-pn" title="' + esc(pr.name) + '">' + esc(pr.name) + "</span></b><small>" + esc(meta) + '</small></span><span class="db-tr" style="--now:' + x(t) + '%;--cols:' + cols + '"><span class="db-bar" style="left:' + l + "%;width:" + w + "%;--c:var(--p" + sl + ')" title="' + esc(pr.name) + ": " + pr.pct + '% done"><i style="width:' + pr.pct + '%"></i><em>' + pr.pct + '%</em></span></span></summary><ul class="db-inside">' + inside + "</ul></details>";
+    return '<details data-p="' + esc(pr.name) + '" class="db-prow ' + pr.state + '"' + '><summary><span class="db-pl"><b>' + swatch(pr.name) + '<span class="db-pn" title="' + esc(pr.name) + '">' + esc(pr.name) + "</span></b><small>" + esc(meta) + '</small></span><span class="db-tr" style="--now:' + x(t) + '%;--cols:' + cols + '"><span class="db-bar" style="left:' + l + "%;width:" + w + "%;--c:var(--p" + sl + ')" title="' + esc(pr.name) + ": " + pr.pct + '% done"><i style="width:' + pr.pct + '%"></i><em>' + pr.pct + '%</em></span>' + holdGaps(pr, s < ws ? ws : s, addD(e, 1)).map(([a, b]) => '<span class="db-hold" style="left:' + x(a) + "%;width:" + (x(b) - x(a)) + '%" title="On hold from ' + nice(a) + '"></span>').join("") + '</span></summary><ul class="db-inside">' + inside + "</ul></details>";
   }).join("");
   return '<div class="db-pl-wrap"><div class="db-ph"><span>' + (m.intern ? "Intern" : "Project") + '</span><span class="db-wk" style="--cols:' + cols + '">' + head + "</span></div>" + rows + "</div>";
 }
