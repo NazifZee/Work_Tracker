@@ -54,7 +54,7 @@ Claude reads this file at the start of every session. **Keep it current:** whene
 - Anyone: `login`, `state`, `logout`, `password` (admin).
 - Employee (mentor): `daily/add` and `daily/delete` also work for an employee, but only for interns whose Mentor is that employee. `state_` then adds `interns` and the interns' `daily` rows (nothing else of theirs).
 - Employee: `update`/`batch`, `subtask/progress`, `extra/add`, `daily/progress` (Pending / In progress / Done, saves the time), `daily/seen`.
-- Admin: `attendance/list|save|delete`, `project`, `project/delete`, `common-subtask`, `common-subtask/delete`, `common-subtask/apply`, `subtask`, `subtask/rename`, `subtask/delete` (cascades), `member`, `member/team`, `member/level`, `member/mentor` (set an intern's mentor), `member/id` (change a login ID; also renames it in UpdateLog and Attendance), `daily/add`, `daily/delete`, `member/delete`, `access`, `team/add`, `team/delete`, `task` (assign), `assignments/update`, `task/rework`.
+- Admin: `attendance/list|save|delete`, `project`, `project/delete`, `common-subtask`, `common-subtask/delete`, `common-subtask/apply`, `subtask`, `subtask/rename`, `subtask/delete` (cascades), `member`, `member/team`, `member/level`, `member/mentor` (set an intern's mentor), `member/id` (change a login ID; also renames it in UpdateLog and Attendance), `daily/add`, `daily/delete`, `daily/reopen`, `daily/rename` (change a task's name; admin or mentor), `member/delete`, `access`, `team/add`, `team/delete`, `task` (assign), `assignments/update`, `task/rework`.
 - `state_()` returns: tasks, progress (per leaf subtask with dates, est, due, phase, delay), assignmentTasks, users (with team), subtasks, commonSubtasks, projects, updates, extras, history, teams.
 
 ## 5. Frontend behaviour (`tracker.js`)
@@ -95,6 +95,9 @@ Reports tabs and Project progress card (`#rt-progress`, `#progress-card`, `#pg-*
 - Delay reason is entered only on the Tasks screen (read-only in reports).
 
 ## 10. Change log (newest first; add a line for every change)
+- 2026-12-23: Rename button on intern daily tasks (`daily/rename`, admin or mentor); intern notes show one point per line on the Interns tab. Files: `Code.gs` (+ copy), `tracker.js`. Code.gs needs a new version deploy.
+- 2026-12-22: Report notes (By project and By day) and intern task notes keep their line breaks, one point per line. Files: `tracker.js`, `tracker.css`.
+- 2026-12-22: Fixed attendance records of different people merging (a copied sheet restarted the `nextId` counter, so RecordIDs repeated): key now includes UserID, and `nextId_()` never goes below the clock. `Code.gs` (+ copy), needs a new version deploy.
 - 2026-12-22: Project delete now erases employee rows and notes (plus Erase list for earlier deleted projects); Hold / Resume per employee project with gap on the Dashboard planner; Undo finish on intern daily tasks. Files: `Code.gs` (+ copy), `tracker.js`, `dashboard.js`, `dashboard.css`, `overview.js`. Code.gs needs a new version deploy.
 - 2026-12-22: Interns tab (admin and mentor) no longer says "Late": each task shows "Took N days" (finished) or "Day N" (open), counted from the task date (calendar days, both ends); "Late because" is now "Reason". Intern screen unchanged. File: `tracker.js`.
 - 2026-12-21: Several mentors per intern (Mentor column holds a comma list; tick-list UI). Files: `Code.gs` (+ copy), `tracker.js`, `tracker.css`. Code.gs needs a new version deploy.

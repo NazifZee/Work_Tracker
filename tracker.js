@@ -654,7 +654,9 @@ function stepEntries(step) {
 function noteLine(date, kind, text, label) {
   const line = element("div",undefined,"rp-note");
   line.append(element("b",fmtDay(date)),element("span",kind,"chip "+(KIND_CHIP[kind] || "pending")));
-  line.append(element("span",(label ? label+": " : "")+text));
+  // keep the note's lines as they were typed; a multi-line note starts under its project name
+  const points = String(text || "").split(/\r?\n/).map(part=>part.trim()).filter(Boolean);
+  line.append(element("span",(label ? label+(points.length > 1 ? ":\n" : ": ") : "")+points.join("\n"),"rp-text"));
   return line;
 }
 function reportStepRow(step, admin) {
@@ -1200,7 +1202,7 @@ function dailyRow(task, canWork) {
   const noteField = element("label","Notes");
   const note = element("textarea");
   note.rows = 2; note.maxLength = 1000; note.value = draft.note;
-  note.placeholder = "What did you do? Add a note any time.";
+  note.placeholder = "What did you do? Press Enter after each point.";
   note.addEventListener("input",()=>{ draft.note = note.value; message.textContent = ""; });
   noteField.append(note);
   area.append(noteField);
@@ -1435,7 +1437,11 @@ function internTaskRow(task) {
   const row = element("div",undefined,"daily-row");
   const info = element("div");
   info.append(element("strong",task.title),element("small",fmtDay(task.assigned)+(task.started ? " · Started "+fmtStamp(task.started) : "")+(task.completed ? " · Finished "+fmtStamp(task.completed) : "")));
-  if (task.note) info.append(element("small","Note: "+task.note));
+  if (task.note) {
+    // one point per line, as the intern typed them
+    const points = task.note.split(/\r?\n/).map(part=>part.trim()).filter(Boolean);
+    info.append(element("small","Note:"+(points.length > 1 ? "\n" : " ")+points.join("\n")));
+  }
   if (task.delay_reason) info.append(element("small","Reason: "+task.delay_reason+(task.delay_note ? " – "+task.delay_note : "")));
   const side = element("div",undefined,"daily-actions");
   side.append(element("span",task.status,"chip "+task.status.toLowerCase().replace(" ","-")));
@@ -1448,7 +1454,12 @@ function internTaskRow(task) {
     try { await api("daily/reopen",{user_id:task.user_id,id:task.id,note}); await refresh(); $("#notice").textContent = "Task reopened."; }
     catch(error) { $("#notice").textContent = error.message; }
   }));
-  side.append(button("Delete",async()=>{
+  side.append(button("Rename",async()=>{
+    const title = window.prompt("New name for this task",task.title);
+    if (title === null || !title.trim() || title.trim() === task.title) return;
+    try { await api("daily/rename",{user_id:task.user_id,id:task.id,title:title.trim()}); await refresh(); $("#notice").textContent = "Task renamed."; }
+    catch(error) { $("#notice").textContent = error.message; }
+  }),button("Delete",async()=>{
     if (!window.confirm("Delete this task for this intern?")) return;
     try { await api("daily/delete",{user_id:task.user_id,id:task.id}); await refresh(); }
     catch(error) { $("#notice").textContent = error.message; }

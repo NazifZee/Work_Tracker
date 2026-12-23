@@ -209,7 +209,8 @@ function append_(sh, headers, o) { sh.appendRow(headers.map(function (h) { retur
 function deleteRows_(sh, rows) { rows.map(function (r) { return r._row; }).sort(function (a, b) { return b - a; }).forEach(function (n) { sh.deleteRow(n); }); }
 function nextId_() {
   const p = PropertiesService.getScriptProperties();
-  const n = Number(p.getProperty("nextId") || "0") + 1;
+  // a copied sheet starts this counter again, so also go by the clock (seconds since 2025, under 10 digits): old numbers are never reused
+  const n = Math.max(Number(p.getProperty("nextId") || "0") + 1, Math.floor((Date.now() - Date.UTC(2025, 0, 1)) / 1000));
   p.setProperty("nextId", String(n));
   return n;
 }
@@ -452,7 +453,7 @@ function handle_(action, d, token) {
     return ok_();
   }
 
-  if (action === "daily/add" || action === "daily/delete" || action === "daily/reopen") {
+  if (action === "daily/add" || action === "daily/delete" || action === "daily/reopen" || action === "daily/rename") {
     // the admin can set a daily task for any intern; an employee only for the interns they mentor
     const u = read_(sheet_("Users", H.Users)).filter(function (r) { return r.UserID === clean_(d.user_id, 80) && r.Role === "employee" && Number(r.Active) >= 0; })[0];
     if (!u || (!admin && (mentorList_(u.Mentor).indexOf(me.id) < 0 || level_(u.Level) !== "Intern"))) return fail_("Employee unavailable.", 404);
@@ -464,6 +465,13 @@ function handle_(action, d, token) {
       if (t.Status !== "Done") return fail_("Only a finished task can be undone.", 400);
       t.Status = "In progress"; t.Completed = ""; t.ReopenNote = clean_(d.note, 300) || "Please check this again."; t.Updated = today;
       put_(sh, TASK_H, t); return ok_();
+    }
+    if (action === "daily/rename") {
+      const t = read_(sh).filter(function (r) { return r.Type === "Daily" && r.ID === String(Number(d.id)) && r.Removed !== "1"; })[0];
+      if (!t) return fail_("Daily task unavailable.", 404);
+      const name = clean_(d.title, 200);
+      if (!name) return fail_("Enter the task.", 400);
+      t.Subtask = name; t.Updated = today; put_(sh, TASK_H, t); return ok_();
     }
     if (action === "daily/delete") {
       const t = read_(sh).filter(function (r) { return r.Type === "Daily" && r.ID === String(Number(d.id)) && r.Removed !== "1"; })[0];
@@ -789,7 +797,8 @@ function handle_(action, d, token) {
 }
 
 function attendanceKey_(row) {
-  return row.RecordID || JSON.stringify([row.UserID,row.Date]);
+  // the person is part of the key: two people's records that got the same number must never merge
+  return row.RecordID ? JSON.stringify([row.RecordID,row.UserID,""]) : JSON.stringify([row.UserID,row.Date]);
 }
 
 function attendance_(action, d, usersSh) {

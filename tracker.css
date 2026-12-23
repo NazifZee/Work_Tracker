@@ -522,3 +522,8 @@ footer{justify-content:flex-end;margin-top:4px}
 .mentor-pick>summary{cursor:pointer;padding:6px 10px;font-size:13px;list-style:none}
 .mentor-list{display:grid;gap:4px;padding:8px 10px;border-top:1px solid var(--line);max-height:220px;overflow:auto}
 .mentor-list label{display:flex;align-items:center;gap:6px;font-size:13px;cursor:pointer}
+
+/* notes show point by point, the way they were typed */
+.rp-note{align-items:start}
+.rp-note .rp-text{white-space:pre-line;overflow-wrap:anywhere;line-height:1.7}
+.daily-row small{display:block;white-space:pre-line;overflow-wrap:anywhere}
