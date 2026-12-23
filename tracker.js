@@ -1179,14 +1179,31 @@ function dailyDays(task) {
 }
 const dailyDaysText = days => days+" day"+(days===1 ? "" : "s");
 const dailyDraft = new Map();   // typed-but-unsaved note and late reason per task, so a refresh does not wipe them
-const openLogs = new Set();     // tasks whose day-by-day list is open
+const taskFold = new Map();     // task id -> opened or closed by the user
+const openDays = new Set();     // "task id|date" of the days that are open
 const linesOf = text => String(text || "").split(/\r?\n/).map(part=>part.trim()).filter(Boolean).join("\n");
-/* Drop-down with the intern's update for each day. Working days with nothing written show "No update".
+/* A task shown closed; click it to open. Returns the box and the part inside it. */
+function taskFolder(task, openFirst, chips) {
+  const holder = element("details",undefined,"task-fold");
+  holder.open = taskFold.has(task.id) ? taskFold.get(task.id) : openFirst;
+  holder.addEventListener("toggle",()=>taskFold.set(task.id,holder.open));
+  const head = element("span",undefined,"task-head");
+  const title = element("strong",task.title);
+  const side = element("span",undefined,"daily-actions");
+  side.append(...chips);
+  head.append(title,side);
+  const summary = element("summary");
+  summary.append(head);
+  const body = element("div",undefined,"task-in");
+  holder.append(summary,body);
+  return {holder,body,title};
+}
+const statusChip = task => element("span",task.status,"chip "+task.status.toLowerCase().replace(" ","-"));
+/* The intern's updates, one drop-down per day. Working days with nothing written show "No update".
    skipToday: the intern's own screen, where today's update is in the box below. */
 function dayByDay(task, skipToday) {
   const log = task.days || {};
-  const written = Object.keys(log);
-  const dates = new Set(written);
+  const dates = new Set(Object.keys(log));
   const end = task.status === "Done" ? String(task.completed).slice(0,10) : state.today;
   const day = new Date(task.assigned+"T00:00:00Z");
   for (let i = 0; i < 366 && !isNaN(day); i++, day.setUTCDate(day.getUTCDate()+1)) {
@@ -1196,39 +1213,32 @@ function dayByDay(task, skipToday) {
   }
   if (skipToday) dates.delete(state.today);
   if (!dates.size) return null;
-  const box = element("details",undefined,"day-log");
-  box.open = openLogs.has(task.id);
-  box.addEventListener("toggle",()=>{ if (box.open) openLogs.add(task.id); else openLogs.delete(task.id); });
-  const count = written.filter(date=>dates.has(date)).length;
-  box.append(element("summary",(skipToday ? "Earlier days" : "Day by day")+" ("+count+" update"+(count===1 ? "" : "s")+")"));
+  const box = element("div",undefined,"day-log");
   for (const date of [...dates].sort()) {
-    const line = element("div",undefined,"day-line");
-    const when = element("div");
     const number = dayDiff(task.assigned,date)+1;
-    if (number > 0) when.append(element("strong","Day "+number));
-    when.append(element("small",fmtDay(date)));
-    line.append(when,log[date] ? element("div",linesOf(log[date]),"day-text") : element("div","No update","day-none"));
-    box.append(line);
+    const label = (number > 0 ? "Day "+number+" · " : "")+fmtDay(date);
+    if (!log[date]) { box.append(element("div",label+" · No update","day-item day-none")); continue; }
+    const item = element("details",undefined,"day-item");
+    const key = task.id+"|"+date;
+    item.open = openDays.has(key);
+    item.addEventListener("toggle",()=>{ if (item.open) openDays.add(key); else openDays.delete(key); });
+    item.append(element("summary",label),element("div",linesOf(log[date]),"day-text"));
+    box.append(item);
   }
   return box;
 }
 function dailyRow(task, canWork) {
-  const holder = element("div",undefined,"daily-item");
-  const row = element("div",undefined,"daily-row");
-  const info = element("div");
-  info.append(element("strong",task.title));
-  if (newDaily.has(task.id)) info.append(element("span","New","chip extra daily-new"));
+  // open by itself: the task being worked on now, or today's task that is not finished
+  const openFirst = canWork && task.status !== "Done" && (task.status === "In progress" || task.assigned === state.today);
+  const {holder,body,title} = taskFolder(task,openFirst,[statusChip(task)]);
+  if (newDaily.has(task.id)) title.after(element("span","New","chip extra daily-new"));
   const meta = [fmtDay(task.assigned)];
   if (task.started) meta.push("Started "+fmtStamp(task.started));
   if (task.completed) meta.push("Finished "+fmtStamp(task.completed));
-  info.append(element("small",meta.join(" · ")));
-  const side = element("div",undefined,"daily-actions");
-  side.append(element("span",task.status,"chip "+task.status.toLowerCase().replace(" ","-")));
-  row.append(info,side);
-  holder.append(row);
-  if (task.reopen_note && task.status !== "Done") holder.append(element("div","Reopened, please check again: "+task.reopen_note,"daily-banner"));
+  body.append(element("small",meta.join(" · ")));
+  if (task.reopen_note && task.status !== "Done") body.append(element("div","Reopened, please check again: "+task.reopen_note,"daily-banner"));
   const history = task.days ? dayByDay(task,canWork) : null;
-  if (history) holder.append(history);
+  if (history) body.append(history);
   if (!canWork) return holder;
   let draft = dailyDraft.get(task.id);
   // the box holds today's update only, so it starts empty each new day
@@ -1274,7 +1284,7 @@ function dailyRow(task, canWork) {
   if (task.status === "In progress") make("Finish","Done");
   make("Save note","",false);
   area.append(buttons,message);
-  holder.append(area);
+  body.append(area);
   return holder;
 }
 /* Employee: put a project on hold when other work comes in, and resume it later. */
@@ -1471,16 +1481,17 @@ let openMentorPick = "";         // intern whose mentor list is open (stays open
   $("#new-intern").addEventListener("click",()=>openInternDialog());
 })();
 function internTaskRow(task) {
-  const row = element("div",undefined,"daily-row");
-  const info = element("div");
-  info.append(element("strong",task.title),element("small",fmtDay(task.assigned)+(task.started ? " · Started "+fmtStamp(task.started) : "")+(task.completed ? " · Finished "+fmtStamp(task.completed) : "")));
-  if (!task.days && task.note) info.append(element("small","Note: "+linesOf(task.note)));   // until the new Code.gs is deployed
-  if (task.delay_reason) info.append(element("small","Reason: "+task.delay_reason+(task.delay_note ? " – "+task.delay_note : "")));
-  const side = element("div",undefined,"daily-actions");
-  side.append(element("span",task.status,"chip "+task.status.toLowerCase().replace(" ","-")));
+  const chips = [statusChip(task)];
   const days = dailyDays(task);
-  if (days) side.append(element("span",task.status === "Done" ? "Took "+dailyDaysText(days) : "Day "+days,"chip"));
-  if (task.reopen_note && task.status !== "Done") info.append(element("small","Reopened: "+task.reopen_note));
+  if (days) chips.push(element("span",task.status === "Done" ? "Took "+dailyDaysText(days) : "Day "+days,"chip"));
+  const {holder,body} = taskFolder(task,false,chips);
+  body.append(element("small",fmtDay(task.assigned)+(task.started ? " · Started "+fmtStamp(task.started) : "")+(task.completed ? " · Finished "+fmtStamp(task.completed) : "")));
+  if (!task.days && task.note) body.append(element("small","Note: "+linesOf(task.note)));   // until the new Code.gs is deployed
+  if (task.delay_reason) body.append(element("small","Reason: "+task.delay_reason+(task.delay_note ? " – "+task.delay_note : "")));
+  if (task.reopen_note && task.status !== "Done") body.append(element("small","Reopened: "+task.reopen_note));
+  const history = task.days ? dayByDay(task,false) : null;
+  body.append(history || element("small","No updates yet."));
+  const side = element("div",undefined,"daily-actions");
   if (task.status === "Done") side.append(button("Undo finish",async()=>{
     const note = window.prompt("Reopen this task. What should the intern fix or check? (optional)","");
     if (note === null) return;
@@ -1497,11 +1508,7 @@ function internTaskRow(task) {
     try { await api("daily/delete",{user_id:task.user_id,id:task.id}); await refresh(); }
     catch(error) { $("#notice").textContent = error.message; }
   }));
-  row.append(info,side);
-  const holder = element("div",undefined,"daily-item");
-  holder.append(row);
-  const history = task.days ? dayByDay(task,false) : null;
-  if (history) holder.append(history);
+  body.append(side);
   return holder;
 }
 function drawInterns() {

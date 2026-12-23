@@ -74,7 +74,7 @@ Claude reads this file at the start of every session. **Keep it current:** whene
 - **Intern daily tasks (no projects):** on the Interns tab or Team access, an intern's row has **Add daily task** (dialog built by `openDaily` in `tracker.js`, with recent tasks and Delete). The task goes to that one intern only. The intern sees a **My daily tasks** card at the top of their normal Tasks screen (`drawDaily`): New tag + banner + notice when the admin adds one, Start / Finish buttons that save the time, "Coming up" for future dates. Interns use the normal Attendance page like employees (nothing intern-specific).
 - Fold states live in module-level Sets (`openProjects`, `reportOpened`, `teamClosed`, `openPhases`, `openSteps`) and reset on page reload.
 
-- **Intern updates by day:** the intern's note box is for today only (`daily/progress` note = today's entry; earlier days never change). Intern, mentor and admin get a foldable drop-down (`dayByDay`): "Day N", date, note, or "No update" (weekends without a note are skipped). A note saved before this counts for the day it was last saved.
+- **Intern updates by day:** the intern's note box is for today only (`daily/progress` note = today's entry; earlier days never change). Each task is closed until clicked (`taskFolder`; on the intern screen the task in progress or today's unfinished task starts open), buttons sit inside, and each day is its own drop-down (`dayByDay`, fold state in `taskFold` / `openDays`): "Day N", date, note, or "No update" (weekends without a note are skipped). A note saved before this counts for the day it was last saved.
 
 ## 6. Where `index.html` was edited by Claude (needed by the features)
 Reports tabs and Project progress card (`#rt-progress`, `#progress-card`, `#pg-*`); common-subtask library forms; Estimate and phase fields in `#subtask-name`; Team select in `#member` dialog.
@@ -97,6 +97,7 @@ Reports tabs and Project progress card (`#rt-progress`, `#progress-card`, `#pg-*
 - Delay reason is entered only on the Tasks screen (read-only in reports).
 
 ## 10. Change log (newest first; add a line for every change)
+- 2026-12-23: Intern tasks (intern, mentor, admin) are closed rows that open on click; each day's update is a drop-down inside. Files: `tracker.js`, `tracker.css`. No Code.gs change. Checked in the browser pane with sample data.
 - 2026-12-23: Intern notes are kept day by day (`DayLog` column, state `daily[].days`) with a drop-down for intern, mentor and admin. Files: `Code.gs` (+ copy), `tracker.js`, `tracker.css`. Code.gs needs a new version deploy. Drop-down checked in the browser pane with sample data; saving not run.
 - 2026-12-23: Rename button on intern daily tasks (`daily/rename`, admin or mentor); intern notes show one point per line on the Interns tab. Files: `Code.gs` (+ copy), `tracker.js`. Code.gs needs a new version deploy.
 - 2026-12-22: Report notes (By project and By day) and intern task notes keep their line breaks, one point per line. Files: `tracker.js`, `tracker.css`.
