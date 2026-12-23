@@ -1179,6 +1179,39 @@ function dailyDays(task) {
 }
 const dailyDaysText = days => days+" day"+(days===1 ? "" : "s");
 const dailyDraft = new Map();   // typed-but-unsaved note and late reason per task, so a refresh does not wipe them
+const openLogs = new Set();     // tasks whose day-by-day list is open
+const linesOf = text => String(text || "").split(/\r?\n/).map(part=>part.trim()).filter(Boolean).join("\n");
+/* Drop-down with the intern's update for each day. Working days with nothing written show "No update".
+   skipToday: the intern's own screen, where today's update is in the box below. */
+function dayByDay(task, skipToday) {
+  const log = task.days || {};
+  const written = Object.keys(log);
+  const dates = new Set(written);
+  const end = task.status === "Done" ? String(task.completed).slice(0,10) : state.today;
+  const day = new Date(task.assigned+"T00:00:00Z");
+  for (let i = 0; i < 366 && !isNaN(day); i++, day.setUTCDate(day.getUTCDate()+1)) {
+    const value = day.toISOString().slice(0,10);
+    if (value > end) break;
+    if (day.getUTCDay() !== 0 && day.getUTCDay() !== 6) dates.add(value);
+  }
+  if (skipToday) dates.delete(state.today);
+  if (!dates.size) return null;
+  const box = element("details",undefined,"day-log");
+  box.open = openLogs.has(task.id);
+  box.addEventListener("toggle",()=>{ if (box.open) openLogs.add(task.id); else openLogs.delete(task.id); });
+  const count = written.filter(date=>dates.has(date)).length;
+  box.append(element("summary",(skipToday ? "Earlier days" : "Day by day")+" ("+count+" update"+(count===1 ? "" : "s")+")"));
+  for (const date of [...dates].sort()) {
+    const line = element("div",undefined,"day-line");
+    const when = element("div");
+    const number = dayDiff(task.assigned,date)+1;
+    if (number > 0) when.append(element("strong","Day "+number));
+    when.append(element("small",fmtDay(date)));
+    line.append(when,log[date] ? element("div",linesOf(log[date]),"day-text") : element("div","No update","day-none"));
+    box.append(line);
+  }
+  return box;
+}
 function dailyRow(task, canWork) {
   const holder = element("div",undefined,"daily-item");
   const row = element("div",undefined,"daily-row");
@@ -1194,15 +1227,19 @@ function dailyRow(task, canWork) {
   row.append(info,side);
   holder.append(row);
   if (task.reopen_note && task.status !== "Done") holder.append(element("div","Reopened, please check again: "+task.reopen_note,"daily-banner"));
+  const history = task.days ? dayByDay(task,canWork) : null;
+  if (history) holder.append(history);
   if (!canWork) return holder;
-  const draft = dailyDraft.get(task.id) || {note:task.note || "",reason:task.delay_reason || "",detail:task.delay_note || ""};
+  let draft = dailyDraft.get(task.id);
+  // the box holds today's update only, so it starts empty each new day
+  if (!draft || draft.day !== state.today) draft = {day:state.today,note:(task.days ? task.days[state.today] : task.note) || "",reason:task.delay_reason || "",detail:task.delay_note || ""};
   dailyDraft.set(task.id,draft);
   const late = dailyLate(task);
   const area = element("div",undefined,"daily-notes");
-  const noteField = element("label","Notes");
+  const noteField = element("label","Today's update · "+fmtDay(state.today));
   const note = element("textarea");
   note.rows = 2; note.maxLength = 1000; note.value = draft.note;
-  note.placeholder = "What did you do? Press Enter after each point.";
+  note.placeholder = "What did you do today? Press Enter after each point.";
   note.addEventListener("input",()=>{ draft.note = note.value; message.textContent = ""; });
   noteField.append(note);
   area.append(noteField);
@@ -1437,11 +1474,7 @@ function internTaskRow(task) {
   const row = element("div",undefined,"daily-row");
   const info = element("div");
   info.append(element("strong",task.title),element("small",fmtDay(task.assigned)+(task.started ? " · Started "+fmtStamp(task.started) : "")+(task.completed ? " · Finished "+fmtStamp(task.completed) : "")));
-  if (task.note) {
-    // one point per line, as the intern typed them
-    const points = task.note.split(/\r?\n/).map(part=>part.trim()).filter(Boolean);
-    info.append(element("small","Note:"+(points.length > 1 ? "\n" : " ")+points.join("\n")));
-  }
+  if (!task.days && task.note) info.append(element("small","Note: "+linesOf(task.note)));   // until the new Code.gs is deployed
   if (task.delay_reason) info.append(element("small","Reason: "+task.delay_reason+(task.delay_note ? " – "+task.delay_note : "")));
   const side = element("div",undefined,"daily-actions");
   side.append(element("span",task.status,"chip "+task.status.toLowerCase().replace(" ","-")));
@@ -1465,7 +1498,11 @@ function internTaskRow(task) {
     catch(error) { $("#notice").textContent = error.message; }
   }));
   row.append(info,side);
-  return row;
+  const holder = element("div",undefined,"daily-item");
+  holder.append(row);
+  const history = task.days ? dayByDay(task,false) : null;
+  if (history) holder.append(history);
+  return holder;
 }
 function drawInterns() {
   const holder = $("#intern-list");

@@ -27,7 +27,7 @@ const H = {
 const PL = "Project List";
 const PHASES = ["R&D", "Art", "Development"];
 const DELAY_REASONS = ["Waiting on feedback or approval", "Waiting on assets or files", "Scope or concept change", "Technical issue", "Not enough people or time", "Underestimated the work", "Other"];
-const TASK_H = ["Type", "ID", "Project", "Subtask", "Assigned", "Due", "Status", "Started", "Completed", "Updated", "Notes", "TaskID", "AssignedSubtasks", "Removed", "DelayReason", "DelayNote", "Seen", "Holds", "ReopenNote"];
+const TASK_H = ["Type", "ID", "Project", "Subtask", "Assigned", "Due", "Status", "Started", "Completed", "Updated", "Notes", "TaskID", "AssignedSubtasks", "Removed", "DelayReason", "DelayNote", "Seen", "Holds", "ReopenNote", "DayLog"];
 // Intern daily tasks live in the intern's own tab as Type = "Daily" rows (Subtask = the task, Started/Completed = "yyyy-MM-dd HH:mm").
 // They are not projects: nothing else in this file reads Type "Daily".
 function stamp_() { return Utilities.formatDate(new Date(), TZ, "yyyy-MM-dd HH:mm"); }
@@ -192,6 +192,13 @@ function sheet_(name, headers) {
   }
   if (H[name]) ensureHeaders_(sh, H[name]);
   return sh;
+}
+// intern notes by day: {"yyyy-MM-dd": "text"}. A note saved before this existed counts for the day it was last saved.
+function dayLog_(row) {
+  if (row.DayLog) { try { return JSON.parse(row.DayLog) || {}; } catch (e) { return {}; } }
+  const log = {};
+  if (row.Notes) log[row.Updated || row.Assigned] = row.Notes;
+  return log;
 }
 function read_(sh) {
   const last = sh.getLastRow(), cols = sh.getLastColumn();
@@ -435,8 +442,17 @@ function handle_(action, d, token) {
     const late = !!t.Assigned && (status === "Done" ? completed.slice(0, 10) > t.Assigned : today > t.Assigned);
     const reason = typeof d.delay_reason === "string" && DELAY_REASONS.indexOf(d.delay_reason) >= 0 ? d.delay_reason : (t.DelayReason || "");
     if (status === "Done" && late && !reason) return fail_("This task is past its date (" + t.Assigned + "). Pick a reason for the delay.", 400);
+    const log = dayLog_(t);   // read before Updated changes
+    if (typeof d.note === "string") {
+      // the note sent is today's entry; earlier days are never changed
+      const note = clean_(d.note, 1000);
+      if (note) log[today] = note; else delete log[today];
+      const json = JSON.stringify(log), dates = Object.keys(log).sort();
+      if (json.length > 45000) return fail_("This task has too many notes. Ask for a new task to be added.", 400);
+      t.DayLog = json;
+      t.Notes = dates.length ? log[dates[dates.length - 1]] : "";
+    }
     t.Status = status; t.Started = started; t.Completed = completed; t.Updated = today; t.Seen = "1";
-    if (typeof d.note === "string") t.Notes = clean_(d.note, 1000);
     if (status === "Done") t.ReopenNote = "";
     t.DelayReason = reason;
     if (typeof d.delay_note === "string") t.DelayNote = clean_(d.delay_note, 300);
@@ -463,6 +479,7 @@ function handle_(action, d, token) {
       const t = read_(sh).filter(function (r) { return r.Type === "Daily" && r.ID === String(Number(d.id)) && r.Removed !== "1"; })[0];
       if (!t) return fail_("Daily task unavailable.", 404);
       if (t.Status !== "Done") return fail_("Only a finished task can be undone.", 400);
+      t.DayLog = JSON.stringify(dayLog_(t));
       t.Status = "In progress"; t.Completed = ""; t.ReopenNote = clean_(d.note, 300) || "Please check this again."; t.Updated = today;
       put_(sh, TASK_H, t); return ok_();
     }
@@ -471,7 +488,7 @@ function handle_(action, d, token) {
       if (!t) return fail_("Daily task unavailable.", 404);
       const name = clean_(d.title, 200);
       if (!name) return fail_("Enter the task.", 400);
-      t.Subtask = name; t.Updated = today; put_(sh, TASK_H, t); return ok_();
+      t.Subtask = name; put_(sh, TASK_H, t); return ok_();
     }
     if (action === "daily/delete") {
       const t = read_(sh).filter(function (r) { return r.Type === "Daily" && r.ID === String(Number(d.id)) && r.Removed !== "1"; })[0];
@@ -922,7 +939,7 @@ function state_(me, today) {
     rows.forEach(function (r) {
       if (r.Type !== "Daily" || r.Removed === "1" || (r.Assigned < dailyFrom && r.Status === "Done")) return;
       daily.push({ id: Number(r.ID), user_id: u.UserID, employee: u.Name, title: r.Subtask, assigned: r.Assigned, status: STATUSES.indexOf(r.Status) >= 0 ? r.Status : "Pending",
-        started: r.Started, completed: r.Completed, seen: r.Seen === "1", note: r.Notes, delay_reason: r.DelayReason, delay_note: r.DelayNote, reopen_note: r.ReopenNote || "" });
+        started: r.Started, completed: r.Completed, seen: r.Seen === "1", note: r.Notes, days: dayLog_(r), delay_reason: r.DelayReason, delay_note: r.DelayNote, reopen_note: r.ReopenNote || "" });
     });
     if (admin) rows.forEach(function (r) {   // projects deleted earlier whose rows are still on employee tabs
       if (r.Type !== "Task") return;

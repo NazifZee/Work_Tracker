@@ -527,3 +527,11 @@ footer{justify-content:flex-end;margin-top:4px}
 .rp-note{align-items:start}
 .rp-note .rp-text{white-space:pre-line;overflow-wrap:anywhere;line-height:1.7}
 .daily-row small{display:block;white-space:pre-line;overflow-wrap:anywhere}
+
+/* intern updates, day by day */
+.day-log{margin:0 0 10px}
+.day-log summary{cursor:pointer;font-weight:600;font-size:13px;padding:4px 0}
+.day-line{display:grid;grid-template-columns:90px minmax(0,1fr);gap:10px;padding:8px 0;border-top:1px solid var(--line);font-size:13px;line-height:1.7}
+.day-line strong,.day-line small{display:block}
+.day-line small,.day-none{color:var(--muted);font-size:12px}
+.day-text{white-space:pre-line;overflow-wrap:anywhere}
